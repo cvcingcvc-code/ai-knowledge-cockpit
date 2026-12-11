@@ -176,11 +176,14 @@ npm run build           # 生产构建
 npm run start           # 生产运行
 npm run db:migrate      # 数据库迁移
 npm run db:seed         # 初始数据（幂等）
-npm test                # 97 项单元/集成测试
-npm run test:e2e        # 47 项真实 HTTP 端到端验收
+npm test                # 103 项单元/集成测试
+npm run test:e2e:isolated  # 47 项端到端验收（独立临时库，不污染真实数据）
+npm run test:e2e        # 同上，但打向已运行的服务（会写入该库）
 npm run verify:storage  # 存储位置与磁盘占用报告
 npm run backup          # 创建备份
 ```
+
+> **关于端到端测试**：`test:e2e:isolated` 会另起一个服务（端口 3210）、用 `AI_LAB_DATA_DIR` 指向 `.caches/e2e-data` 的临时库，跑完自动删除。你的真实数据完全不受影响。需要对着真实数据验收时才用 `test:e2e`。
 
 ---
 
@@ -194,6 +197,8 @@ npm run backup          # 创建备份
 | [`TEST_REPORT.md`](./TEST_REPORT.md) | 测试结果与验收对照 |
 | [`MIGRATION_GUIDE.md`](./MIGRATION_GUIDE.md) | 换机器 / 换盘 / 备份恢复 |
 | [`SECURITY.md`](./SECURITY.md) | 密钥管理、数据安全、注入防护、已知风险 |
+
+运行截图在 [`docs/screenshots/`](./docs/screenshots/)。
 
 ---
 
@@ -214,5 +219,6 @@ Next.js 15.5.29 · React 19 · TypeScript 5.7.3 · Tailwind CSS 3.4.17 · SQLite
 - `jobs` 表已建但后台任务未接线，长任务不能跨刷新恢复
 - 附件上传无完整界面
 - 未做多用户鉴权（定位是本地单用户工具）
+- 相似内容检测未实现
 
 完整清单见 [`PROJECT_STATUS.md`](./PROJECT_STATUS.md)。

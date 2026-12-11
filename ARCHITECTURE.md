@@ -63,7 +63,7 @@ AI-Creator-Lab/
 │       ├── dashboard/service.ts
 │       └── backup/service.ts
 ├── scripts/                      # migrate / seed / verify-storage / backup
-├── tests/                        # run-tests（97 项）+ e2e-flow（47 项）+ fts-probe
+├── tests/                        # run-tests（103 项）+ e2e-flow（47 项）+ fts-probe
 ├── data/                         # 数据库、附件、备份（不进 Git）
 └── start.bat                     # Windows 一键启动
 ```
@@ -190,6 +190,15 @@ invokeAgent(agentKey, prompt, opts)
 | 未发布资产不可录指标 | `addMetric` 校验 `is_locked` | 抛错 |
 | 灵感原文不可被 AI 改写 | 独立列 `ai_analysis_json` | AI 无写入 `raw_text` 的路径 |
 | 备份必须先 checkpoint | `createBackup` | 顺序固定，避免漏 WAL 数据 |
+| 外部内容不可注入 HTML | `highlightSnippet()` | 先转义再插入 `<mark>`，只放行自建标签 |
+
+### 4.6 外部内容 XSS 防护
+
+搜索结果的 `<mark>` 高亮走 `dangerouslySetInnerHTML`，而片段数据来自 `feed_items`（任意外部 RSS）。FTS5 的 `snippet()` 只标记匹配位置，**完全不转义**，因此第三方 feed 里的 `<img onerror=...>` 会被原样注入页面。
+
+这是实测发现并修复的真实漏洞（详见 `SECURITY.md` 第二节）。修复方式是服务端 `highlightSnippet()`：先 HTML 转义，再把 `«»` 换成 `<mark>`。顺序不可颠倒。
+
+同理，纯 Node 的独立备份脚本（`backup.mjs`）已被删除——它与 service 层的 `createBackup()` 重复实现，且漏掉了 WAL checkpoint。**备份逻辑只保留一份实现**，CLI 与 API 共用，避免这类行为漂移。
 
 ---
 
@@ -223,8 +232,9 @@ npm run db:seed      # 初始数据（幂等，可重复执行）
 npm run dev          # 开发（热重载）
 npm run build        # 生产构建
 npm run start        # 生产运行
-npm test             # 97 项单元/集成测试（隔离临时库）
-npm run test:e2e     # 47 项真实 HTTP 端到端验收（需先 start）
+npm test             # 103 项单元/集成测试（隔离临时库）
+npm run test:e2e:isolated  # 47 项端到端验收（独立端口 + 临时库 + 自动清理）
+npm run test:e2e     # 同上，但打向已运行的服务（会写入该库）
 npm run verify:storage  # 存储位置与占用报告
 npm run backup       # 命令行备份
 ```

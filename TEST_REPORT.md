@@ -12,17 +12,19 @@
 
 | 测试套件 | 用例数 | 通过 | 失败 | 运行方式 |
 |---|---|---|---|---|
-| 单元 / 集成测试 | 97 | **97** | **0** | `npm test` |
-| 端到端验收（真实 HTTP） | 47 | **47** | **0** | `npm run test:e2e`（需先启动服务） |
+| 单元 / 集成测试 | 103 | **103** | **0** | `npm test` |
+| 端到端验收（真实 HTTP，隔离库） | 47 | **47** | **0** | `npm run test:e2e:isolated` |
 | 生产构建 | 21 页面 + 14 API | 成功 | 0 | `npm run build` |
 | 依赖安全审计 | — | **0 漏洞** | 0 | `npm audit` |
 | 真实网络抓取 | 14 源 | **14** | **0** | `POST /api/feed/fetch` |
 | 冷重启数据持久化 | 10 表 | **10** | **0** | 手动 kill + 重启 |
 | 独立目录迁移恢复 | 全流程 | 成功 | 0 | 复制源码 → install → build → start |
 
+> 单元测试从 97 增至 103，是因为修复搜索片段 XSS 漏洞后新增了 6 条回归断言（见第九节第 13 项）。
+
 ---
 
-## 二、单元 / 集成测试（97 项）
+## 二、单元 / 集成测试（103 项）
 
 隔离方式：`AI_LAB_DATA_DIR` 指向 `os.tmpdir()` 下的临时目录，测试结束后清理。**不触碰真实用户数据**。
 
@@ -35,7 +37,7 @@
 | `inspiration` | 5 | CRUD、**AI 分析不覆盖 `raw_text`**、类型校验 |
 | `topic` | 8 | 8 维度评分、反向计分（duplication/verification）、加权总分、clamp 0–5 |
 | `content` | 4 | 9 平台、9 阶段、科普图指令生成、字数统计 |
-| `assets` | 12 | 保存、**已发布锁拒绝覆盖**、`newVersion` 版本链、标签、搜索 |
+| `assets` | 19 | 保存、**已发布锁拒绝覆盖**、`newVersion` 版本链、标签、搜索、**搜索片段 XSS 转义（6 项）** |
 | `metrics` | 8 | **未发布资产拒绝录数据**、7 项指标、汇总、互动率、复盘洞察 |
 | `ai provider — honest failure` | 9 | 无 Key 返回 `real:false`、写 `blocked` 审计、不伪造输出、缓存、重试 |
 | `backup & export` | 14 | 导出含各表、**排除密钥字段**、备份目录与大小、导入后计数一致、锁标记保留、FTS 重建 |
@@ -52,6 +54,8 @@ PASS  导出不含明文密钥                     → 密钥不出库
 PASS  无密钥的尝试记为 blocked 而非失败     → AI 诚实性
 PASS  locked flag survives import         → 备份恢复保留锁状态
 PASS  FTS rebuilt after import            → 恢复后搜索可用
+PASS  snippet escapes img tag             → 外部内容 XSS 防护
+PASS  no other live tags survive          → 除自建 <mark> 外无活标签
 ```
 
 ---
@@ -59,6 +63,10 @@ PASS  FTS rebuilt after import            → 恢复后搜索可用
 ## 三、端到端验收（47 项）
 
 对照需求中的 **12 项必验清单**，通过真实 HTTP 请求跑完整业务闭环。数据写入真实数据库。
+
+**运行方式**：`npm run test:e2e:isolated`
+
+该命令会另起一个服务（端口 3210），用 `AI_LAB_DATA_DIR=.caches/e2e-data` 指向临时库，跑完自动杀进程并删除目录。**主库不受任何影响**——实测跑完后 `knowledge_nodes=12`、`inspirations=0`、`topics=0`、`assets=0`，与运行前完全一致。
 
 | 步骤 | 对应验收项 | 用例 | 结果 |
 |---|---|---|---|
@@ -297,6 +305,11 @@ found 0 vulnerabilities
 | 10 | route 文件非法导出 `slugify` | 低 | TS 类型错误 | 移除该导出 |
 | 11 | E2E 断言写成全局汇总 | 低 | 历史数据导致误判 | 改为按 assetId 精确断言 |
 | 12 | E2E 测试源残留 | 低 | 库中堆积假源 | 结束自动清理 |
+| 13 | **搜索片段 XSS**（外部 RSS 内容可注入脚本） | **严重（安全）** | `snippet()` 不转义，`dangerouslySetInnerHTML` 原样渲染第三方 HTML | 服务端 `highlightSnippet()` 先转义再插入 `<mark>`，新增 6 条回归断言 |
+| 14 | `npm run backup` 指向不存在的脚本 | 高 | 命令直接报 `ERR_MODULE_NOT_FOUND`，交付物不可用 | 新建 `scripts/backup.ts` 委托 `createBackup()`，删除有缺陷的重复实现 |
+| 15 | 独立 `backup.mjs` 不做 WAL checkpoint | 高 | 与 service 层重复实现且漏 checkpoint，备份会缺最新写入 | 删除该脚本，统一到唯一实现 |
+| 16 | E2E 写真实库，多轮跑后污染界面 | 中 | 界面出现 `E2E 知识点 mxj...` 等垃圾数据，且已发布资产锁定无法删除 | 新增 `test:e2e:isolated`：独立端口 + 临时数据目录 + 自动清理 |
+| 17 | 隔离测试服务杀不干净 | 中 | `shell:true` 派生进程，父进程被 kill 后子进程仍占端口与文件句柄，目录删不掉 | 改用 `taskkill /T /F` 杀整个进程树，删除前重试 10 次 |
 
 ---
 
@@ -326,10 +339,9 @@ npm run db:seed
 # 单元 / 集成（隔离临时库，不影响真实数据）
 npm test
 
-# 端到端（需先启动服务）
+# 端到端（独立临时库 + 独立端口，跑完自动清理，不污染真实数据）
 npm run build
-npm run start        # 另开一个终端
-npm run test:e2e
+npm run test:e2e:isolated
 
 # 存储报告
 npm run verify:storage

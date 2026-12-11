@@ -178,7 +178,7 @@
 | API Key 不进 Git | ✅ | `.gitignore` 覆盖 `.env*`；DB 只存变量名 |
 | 私人数据本地保存 | ✅ | SQLite 单文件，无云同步 |
 | 外部模型处理私人资料前授权 | 🟡 | 调用前需用户主动点击，UI 明示将发送什么；无二次确认弹窗 |
-| 外部内容视为不可信（防注入） | 🟡 | 采集内容不直接拼进 system prompt，但未做显式 sanitize 层 |
+| 外部内容视为不可信（防注入） | 🟡 | 采集内容不直接拼进 system prompt；**搜索高亮已做 HTML 转义（修复过真实 XSS）**；但无显式提示词注入检测层 |
 | 禁止自动发布社交媒体 | ✅ | **完全无发布功能**，只记录"已发布"状态 |
 | Markdown/JSON/CSV 导入导出 | 🟡 | JSON 导出/导入 ✅；**Markdown / CSV 未实现** |
 | 数据库与素材完整备份恢复 | ✅ | 先 checkpoint 再复制，实测恢复一致 |
@@ -202,7 +202,7 @@
 | `SECURITY.md` | ✅ |
 | `DATA_SCHEMA.md` | ✅ |
 | 一键启动脚本 | ✅ `start.bat` |
-| 实际运行截图 | ⬜ 待补 |
+| 实际运行截图 | ✅ `docs/screenshots/` 10 张（10 个模块各一张，1440×1050） |
 | 磁盘占用与项目路径报告 | ✅ 总计 990.38 MB，全在 E 盘 |
 | 已完成/未完成/未验证清单 | ✅ 本文档第二、三、六节 |
 
@@ -264,18 +264,20 @@
 |---|---|---|
 | `feed_sources` | 14 | 全部真实公开源，地址均已验证可达 |
 | `feed_items` | 297 | 真实抓取入库 |
-| `knowledge_nodes` | 18 | 16 张种子骨架（全部标 `unverified`）+ 2 张测试生成 |
+| `knowledge_nodes` | 12 | 种子骨架（全部标 `unverified`），已清除全部测试残留 |
 | `knowledge_relations` | 11 | 种子关系 |
-| `inspirations` | 6 | 4 + 2 测试 |
-| `topics` | 6 | 4 + 2 测试 |
-| `contents` | 36 | 9 种平台 × 多轮测试 |
-| `assets` | 6 | 全部 `is_locked=1`（已发布） |
-| `metrics` | 6 | 测试录入数据 |
-| `reviews` | 6 | |
+| `inspirations` | 0 | 清空（原为测试数据） |
+| `topics` | 0 | 清空（原为测试数据） |
+| `contents` | 0 | 清空（原为测试数据） |
+| `assets` | 0 | 清空（原为测试数据） |
+| `metrics` | 0 | 清空（原为测试数据） |
+| `reviews` | 0 | 清空（原为测试数据） |
 | `ai_calls` | 10 | **全部为 `blocked`**（无 Key），无一条 `ok` |
 | `jobs` | **0** | **如实反映：后台任务未使用** |
 
 `schema_version = 2`（trigram 分词器迁移）。
+
+> 说明：开发期间端到端测试直接写真实库，累积了 6 轮 `E2E ... mxj...` 测试数据并污染界面。已全部清理，并新增 `npm run test:e2e:isolated` 从机制上避免再次发生——它用独立端口 + 临时数据目录运行，跑完自动删除。
 
 ---
 

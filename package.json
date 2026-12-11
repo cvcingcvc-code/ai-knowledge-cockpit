@@ -12,6 +12,7 @@
     "db:seed": "tsx scripts/seed.ts",
     "test": "tsx tests/run-tests.ts",
     "test:e2e": "tsx tests/e2e-flow.ts",
+    "test:e2e:isolated": "tsx scripts/e2e-isolated.ts",
     "backup": "tsx scripts/backup.ts",
     "verify:storage": "tsx scripts/verify-storage.ts"
   },
