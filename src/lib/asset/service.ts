@@ -89,11 +89,17 @@ export function updateAsset(id: number, patch: Partial<Pick<Asset, "title" | "ki
       needsVersion: true,
     };
   }
+  // Iterate the ALLOWLIST, never Object.entries(patch). Column names are
+  // interpolated into the SQL string, so any key taken from caller input would
+  // be an injection vector. Routes filter today, but a future refactor that
+  // forwards `...body` would reopen it -- so the guard belongs here too.
   const fields: string[] = [];
   const args: unknown[] = [];
-  for (const [k, v] of Object.entries(patch)) {
-    fields.push(`${k} = ?`);
-    args.push(v as never);
+  for (const key of ["title", "kind", "body", "tags", "file_path"] as const) {
+    if (key in patch) {
+      fields.push(`${key} = ?`);
+      args.push(patch[key] as never);
+    }
   }
   if (!fields.length) return { ok: true, changes: 0 };
   fields.push("updated_at = datetime('now')");

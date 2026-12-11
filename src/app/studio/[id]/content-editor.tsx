@@ -129,7 +129,7 @@ export function ContentEditor({ content, topic }: { content: Content; topic: Top
           <div className="card-pad">
             <div className="mb-1.5 flex items-center justify-between">
               <label className="label mb-0">正文</label>
-              <span className="text-[10px] text-ink-400">支持 Markdown</span>
+              <span className="text-[10px] text-ink-400">纯文本，保留换行</span>
             </div>
             <textarea
               className="textarea min-h-[420px] font-mono text-[12.5px] leading-6"

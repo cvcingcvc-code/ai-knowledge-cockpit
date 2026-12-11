@@ -270,8 +270,9 @@ async function main() {
 
   const logged = ai.recentCalls(5);
   ok("failed call is logged", logged.some((l) => (l as { status: string }).status === "blocked"), JSON.stringify(logged[0]));
-  ok("usage summary counts blocked attempt", ai.usageSummary().calls >= 1);
-  ok("blocked is not counted as error", (ai.usageSummary().errors ?? 0) === 0);
+  const usage = ai.usageSummary();
+  ok("usage summary counts blocked attempt", (usage?.calls ?? 0) >= 1);
+  ok("blocked is not counted as error", (usage?.errors ?? 0) === 0);
 
   // ---------- backup / export / import ----------
   console.log("\n[backup & export]");

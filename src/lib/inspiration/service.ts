@@ -72,9 +72,13 @@ export function setAiAnalysis(id: number, analysis: unknown, status = "inbox") {
 export function updateInspiration(id: number, patch: Partial<Pick<Inspiration, "status" | "tags" | "kind" | "link_url">>) {
   const fields: string[] = [];
   const args: unknown[] = [];
-  for (const [k, v] of Object.entries(patch)) {
-    fields.push(`${k} = ?`);
-    args.push(v as never);
+  // Allowlist, not Object.entries(patch): the column name is interpolated into
+  // SQL, so a key coming from caller input would be an injection vector.
+  for (const k of ["status", "tags", "kind", "link_url"] as const) {
+    if (k in patch) {
+      fields.push(`${k} = ?`);
+      args.push(patch[k] as never);
+    }
   }
   if (!fields.length) return 0;
   fields.push("updated_at = datetime('now')");

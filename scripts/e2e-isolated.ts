@@ -52,7 +52,9 @@ async function main() {
   fs.rmSync(TMP_DATA, { recursive: true, force: true });
   fs.mkdirSync(TMP_DATA, { recursive: true });
 
-  const env = {
+  // NODE_ENV must be typed as a literal union, not the widened `string`
+  // that an object literal would infer here.
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     AI_LAB_DATA_DIR: TMP_DATA,
     PORT,
@@ -118,15 +120,16 @@ async function main() {
   };
 
   try {
-    // detached + shell gives us a process tree we can kill as a group
-    server = spawn("npx", ["next", "start", "-p", PORT], {
+    // shell:true gives us a process tree we can kill as a group in cleanup()
+    const child = spawn("npx", ["next", "start", "-p", PORT], {
       cwd: ROOT,
       env,
       shell: true,
       stdio: "pipe",
     });
-    server.stdout?.on("data", () => {});
-    server.stderr?.on("data", () => {});
+    server = child;
+    child.stdout?.on("data", () => {});
+    child.stderr?.on("data", () => {});
 
     const ready = await waitForServer(BASE_URL);
     if (!ready) {
