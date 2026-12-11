@@ -1,0 +1,27 @@
+node_modules/
+.next/
+out/
+dist/
+build/
+
+# local data (never commit personal data / secrets)
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/files/*
+data/backups/*
+!data/files/.gitkeep
+!data/backups/.gitkeep
+
+# caches redirected into the project disk
+.caches/
+
+.env
+.env.local
+.env*.local
+
+*.log
+.DS_Store
+Thumbs.db
+tsconfig.tsbuildinfo

@@ -1,0 +1,335 @@
+/**
+ * Unit / integration tests against an ISOLATED temp database.
+ * Runs without a network and without any model API key.
+ *
+ *   npm test
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// Point the whole app at a throwaway database BEFORE any module reads paths.
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "acl-test-"));
+process.env.AI_LAB_DATA_DIR = path.join(tmpRoot, "data");
+
+let passed = 0;
+let failed = 0;
+const failures: string[] = [];
+
+function ok(name: string, cond: boolean, detail = "") {
+  if (cond) {
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } else {
+    failed++;
+    failures.push(`${name}${detail ? ` — ${detail}` : ""}`);
+    console.log(`  FAIL  ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+function eq(name: string, actual: unknown, expected: unknown) {
+  ok(name, JSON.stringify(actual) === JSON.stringify(expected), `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+async function main() {
+  console.log(`\n=== AI Creator Lab tests (isolated db: ${tmpRoot}) ===\n`);
+
+  const { getDb, all, one, closeDb } = await import("../src/db/index");
+  const { parseFeed } = await import("../src/lib/feeds/parser");
+  const { dedupeHash, normalizeUrl, stripHtml, wordCount, slugify } = await import("../src/lib/utils");
+  const knowledge = await import("../src/lib/knowledge/service");
+  const inspiration = await import("../src/lib/inspiration/service");
+  const topicSvc = await import("../src/lib/topic/service");
+  const contentSvc = await import("../src/lib/content/service");
+  const assetSvc = await import("../src/lib/asset/service");
+  const metricsSvc = await import("../src/lib/metrics/service");
+  const ai = await import("../src/lib/ai/provider");
+  const backup = await import("../src/lib/backup/service");
+
+  // ---------- schema ----------
+  console.log("[schema]");
+  const db = getDb();
+  const tables = all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
+  const names = tables.map((t) => t.name);
+  for (const t of ["knowledge_nodes", "inspirations", "topics", "contents", "assets", "metrics", "feed_items", "ai_calls", "jobs", "settings"]) {
+    ok(`table ${t} exists`, names.includes(t));
+  }
+  ok("FTS5 available", names.includes("fts_knowledge"));
+  eq("foreign_keys on", db.pragma("foreign_keys", { simple: true }), 1);
+
+  // ---------- utils ----------
+  console.log("\n[utils]");
+  eq("normalizeUrl strips utm", normalizeUrl("https://a.com/x?utm_source=t&id=3"), "https://a.com/x?id=3");
+  ok("dedupeHash stable", dedupeHash("https://a.com/x", "T") === dedupeHash("https://a.com/x/", " t "), "should ignore trailing slash + case");
+  eq("stripHtml", stripHtml("<p>hi <b>there</b></p>"), "hi there");
+  ok("wordCount counts cjk+latin", wordCount("你好 world") === 3, `got ${wordCount("你好 world")}`);
+  eq("slugify", slugify("What is RAG?"), "what-is-rag");
+
+  // ---------- rss parser ----------
+  console.log("\n[feed parser]");
+  const rss = `<?xml version="1.0"?><rss><channel><title>Test Feed</title>
+    <item><title>First &amp; Post</title><link>https://ex.com/1</link>
+      <description><![CDATA[<p>Summary one</p>]]></description>
+      <pubDate>Wed, 10 Dec 2026 10:00:00 GMT</pubDate></item>
+    <item><title>Second</title><link>https://ex.com/2</link>
+      <description>Summary two</description></item>
+    <item><title>No link</title></item>
+  </channel></rss>`;
+  const parsed = parseFeed(rss);
+  eq("rss title", parsed.title, "Test Feed");
+  eq("rss item count (skips linkless)", parsed.items.length, 2);
+  eq("rss title decoded", parsed.items[0].title, "First & Post");
+  eq("rss summary stripped", parsed.items[0].summary, "Summary one");
+  ok("rss pubDate parsed", !!parsed.items[0].publishedAt, String(parsed.items[0].publishedAt));
+
+  const atom = `<feed><title>Atom</title>
+    <entry><title>A1</title><link href="https://ex.com/a1"/><summary>s1</summary>
+    <published>2026-12-09T08:00:00Z</published></entry></feed>`;
+  const pa = parseFeed(atom);
+  eq("atom item count", pa.items.length, 1);
+  eq("atom link from href", pa.items[0].url, "https://ex.com/a1");
+
+  // ---------- knowledge ----------
+  console.log("\n[knowledge]");
+  const k1 = knowledge.createNode({
+    title: "测试知识点 A",
+    domain: "rag",
+    one_liner: "一句话解释 A",
+    principle: "原理 A 内容",
+    status: "todo",
+  });
+  const k2 = knowledge.createNode({ title: "测试知识点 B", domain: "rag", one_liner: "一句话解释 B" });
+  ok("createNode returns id", k1 > 0);
+  const node1 = knowledge.getNode(k1)!;
+  eq("node default confidence", node1.confidence, "unverified");
+  eq("slug generated", node1.slug.startsWith("测试知识点") || node1.slug.length > 0, true);
+
+  knowledge.updateNode(k1, { status: "learned", confidence: "verified", verified_note: "已对照官方文档" });
+  eq("update status", knowledge.getNode(k1)!.status, "learned");
+  eq("update confidence", knowledge.getNode(k1)!.confidence, "verified");
+
+  ok("addRelation self rejected", knowledge.addRelation(k1, k1).ok === false);
+  const rel = knowledge.addRelation(k1, k2, "prerequisite");
+  ok("addRelation ok", rel.ok === true);
+  eq("relation is unique", knowledge.addRelation(k1, k2, "prerequisite").changes, 0);
+  eq("relationsFor returns 1", knowledge.relationsFor(k1).length, 1);
+  eq("addRelation duplicate direction allowed", knowledge.addRelation(k2, k1, "related").ok, true);
+
+  const stats = knowledge.knowledgeStats();
+  ok("stats counts learned", stats.learned >= 1, JSON.stringify(stats));
+
+  // FTS on knowledge
+  const hits = assetSvc.searchAll("一句话解释");
+  ok("FTS finds knowledge node", hits.some((h) => h.kind === "knowledge" && h.id === k1), JSON.stringify(hits.slice(0, 2)));
+  const hitsAfterUpdate = assetSvc.searchAll("原理 A");
+  ok("FTS updated after edit", hitsAfterUpdate.some((h) => h.kind === "knowledge"), "trigger refresh");
+
+  // ---------- inspiration ----------
+  console.log("\n[inspiration]");
+  const i1 = inspiration.createInspiration({ raw_text: "为什么大家学 RAG 都在调 prompt？", kind: "question", tags: "RAG,疑问" });
+  ok("createInspiration", i1 > 0);
+  const rawBefore = inspiration.getInspiration(i1)!.raw_text;
+  inspiration.setAiAnalysis(i1, { core_intent: "AI 生成的分析" });
+  eq("raw text untouched by AI", inspiration.getInspiration(i1)!.raw_text, rawBefore);
+  ok("ai analysis stored separately", !!inspiration.getInspiration(i1)!.ai_analysis_json);
+  ok("empty inspiration rejected", (() => { try { inspiration.createInspiration({ raw_text: "  " }); return false; } catch { return true; } })());
+
+  const FTSInsp = assetSvc.searchAll("调 prompt");
+  ok("FTS finds inspiration", FTSInsp.some((h) => h.kind === "inspiration" && h.id === i1));
+
+  // ---------- topic ----------
+  console.log("\n[topic]");
+  const t1 = topicSvc.topicFromInspiration(i1, "RAG 调 prompt 的真正顺序");
+  ok("topicFromInspiration creates topic", t1 > 0);
+  eq("inspiration marked converted", inspiration.getInspiration(i1)!.status, "converted");
+  eq("topic links inspiration", topicSvc.topicInspirations(t1).length, 1);
+
+  topicSvc.linkKnowledge(t1, k1);
+  eq("topic links knowledge", topicSvc.topicKnowledge(t1).length, 1);
+
+  topicSvc.updateTopic(t1, {
+    thesis: "先修召回，再调 prompt",
+    score_timeliness: 3, score_usefulness: 5, score_depth: 4,
+    score_accessibility: 4, score_discussion: 4, score_originality: 3,
+    score_duplication: 1, score_verification: 2, score_note: "对比了 3 篇同类内容",
+  });
+  const topic1 = topicSvc.getTopic(t1)!;
+  eq("topic thesis saved", topic1.thesis, "先修召回，再调 prompt");
+  const score = topicSvc.topicScore(topic1);
+  ok("topic score in range", score.value > 0 && score.value <= 100, `got ${score.value}`);
+  ok("score note detected", score.hasNote === true);
+
+  // score clamping
+  topicSvc.updateTopic(t1, { score_depth: 99 });
+  eq("score clamped to 5", topicSvc.getTopic(t1)!.score_depth, 5);
+
+  // ---------- content ----------
+  console.log("\n[content]");
+  const c1 = contentSvc.createContent({ topic_id: t1, title: "X 短帖草稿", platform: "x_post", body: "这是一段正文，用来测试字数统计。" });
+  const content1 = contentSvc.getContent(c1)!;
+  ok("content word_count computed", content1.word_count > 0, String(content1.word_count));
+  contentSvc.updateContent(c1, { stage: "review", fact_checked: 1 });
+  eq("content stage updated", contentSvc.getContent(c1)!.stage, "review");
+  eq("fact_checked flag", contentSvc.getContent(c1)!.fact_checked, 1);
+  const FTSContent = assetSvc.searchAll("字数统计");
+  ok("FTS finds content", FTSContent.some((h) => h.kind === "content" && h.id === c1));
+
+  // ---------- snippet XSS escaping ----------
+  // Feed content is untrusted third-party input. A snippet containing live HTML
+  // must never reach the client's dangerouslySetInnerHTML.
+  const evilSnippet = assetSvc.highlightSnippet("<img src=x onerror=alert(1)>«命中»标记");
+  ok("snippet escapes img tag", !/<img/i.test(evilSnippet), evilSnippet);
+  ok("snippet keeps highlight markers", evilSnippet.includes("<mark>命中</mark>"), evilSnippet);
+  // The only live tags allowed out are the <mark> tags we insert ourselves.
+  const stripped = evilSnippet.replace(/<\/?mark>/g, "");
+  ok("no other live tags survive", !/[<>]/.test(stripped), stripped);
+  const ampSnippet = assetSvc.highlightSnippet('a & b "c" <d>');
+  ok("snippet escapes ampersand", ampSnippet.includes("&amp;"), ampSnippet);
+  ok("snippet escapes quotes", ampSnippet.includes("&quot;"), ampSnippet);
+  ok("snippet escapes tags", ampSnippet.includes("&lt;d&gt;"), ampSnippet);
+
+  // ---------- assets + lock ----------
+  console.log("\n[assets]");
+  const a1 = assetSvc.createAsset({ title: "已发布资产", kind: "post", content_id: c1, body: "正文 v1", tags: "RAG" });
+  ok("createAsset", a1 > 0);
+  const editUnpublished = assetSvc.updateAsset(a1, { body: "正文 v1 修订" });
+  ok("editable before publish", editUnpublished.ok === true);
+
+  assetSvc.publishAsset(a1);
+  const lockedAsset = assetSvc.getAsset(a1)!;
+  eq("asset locked after publish", lockedAsset.is_locked, 1);
+  ok("published_at set", !!lockedAsset.published_at);
+
+  const blocked = assetSvc.updateAsset(a1, { body: "偷偷覆盖" });
+  eq("overwrite blocked when locked", blocked.ok, false);
+  ok("blocked edit suggests version", (blocked as { needsVersion?: boolean }).needsVersion === true);
+  eq("body unchanged after blocked edit", assetSvc.getAsset(a1)!.body, "正文 v1 修订");
+
+  const v2 = assetSvc.newVersion(a1, { body: "正文 v2" });
+  eq("new version number", assetSvc.getAsset(v2)!.version, 2);
+  eq("version chain length", assetSvc.versionChain(v2).length, 2);
+  eq("original preserved", assetSvc.getAsset(a1)!.body, "正文 v1 修订");
+
+  const delLocked = assetSvc.deleteAsset(a1);
+  eq("cannot delete published asset", delLocked.ok, false);
+  ok("can delete unpublished asset", assetSvc.deleteAsset(v2).ok === true);
+
+  // ---------- metrics ----------
+  console.log("\n[metrics]");
+  const unpublished = assetSvc.createAsset({ title: "未发布资产", body: "x" });
+  let rejected = false;
+  try {
+    metricsSvc.addMetric({ asset_id: unpublished, platform: "x", posted_at: "2026-12-01", impressions: 100 });
+  } catch {
+    rejected = true;
+  }
+  ok("metrics rejected for unpublished asset", rejected);
+
+  metricsSvc.addMetric({
+    asset_id: a1, platform: "x", posted_at: "2026-12-01",
+    impressions: 1000, likes: 40, comments: 5, saves: 20, shares: 3, followers_delta: 6, conversions: 2,
+  });
+  const sum = metricsSvc.metricSummary();
+  eq("summary impressions", sum.impressions, 1000);
+  ok("engagement rate computed", sum.engagement > 0, JSON.stringify(sum));
+  eq("save rate", sum.saveRate, 2);
+
+  // upsert same key
+  metricsSvc.addMetric({ asset_id: a1, platform: "x", posted_at: "2026-12-01", impressions: 1200 });
+  eq("upsert same metric row", metricsSvc.metricSummary().impressions, 1200);
+
+  const insights = metricsSvc.reviewInsights();
+  ok("insights top has entry", insights.top.length >= 1);
+  ok("insights bestPlatform", !!insights.bestPlatform);
+
+  metricsSvc.saveReview({ period: "weekly", period_key: "2026-W50", summary: "s", learnings: "l", next_actions: "n" });
+  metricsSvc.saveReview({ period: "weekly", period_key: "2026-W50", summary: "s2", learnings: "l2", next_actions: "n2" });
+  const reviews = metricsSvc.listReviews();
+  eq("review upsert not duplicated", reviews.filter((r) => r.period_key === "2026-W50").length, 1);
+
+  // ---------- ai provider honesty ----------
+  console.log("\n[ai provider — honest failure]");
+  // seed minimal provider/agent rows for this tmp db
+  const db2 = getDb();
+  db2.prepare("INSERT INTO providers (name,kind,base_url,api_key_env,default_model) VALUES (?,?,?,?,?)")
+    .run("TestProv", "openai", "http://127.0.0.1:9/v1", "ACL_TEST_MISSING_KEY", "test-model");
+  const provId = one<{ id: number }>("SELECT id FROM providers WHERE name='TestProv'")!.id;
+  db2.prepare("INSERT INTO agents (key,name,provider_id,model,system_prompt,token_budget) VALUES (?,?,?,?,?,?)")
+    .run("writer", "Writer", provId, "test-model", "sys", 100);
+
+  delete process.env.ACL_TEST_MISSING_KEY;
+  const readiness = ai.checkReadiness("writer");
+  eq("readiness false without key", readiness.ready, false);
+  ok("readiness explains env var", (readiness.reason || "").includes("ACL_TEST_MISSING_KEY"), readiness.reason);
+
+  const call = await ai.invokeAgent("writer", "hello");
+  eq("invoke fails without key", call.ok, false);
+  eq("no fake content returned", call.text, "");
+  eq("real flag false", call.real, false);
+  ok("error explains missing key", (call.error || "").includes("ACL_TEST_MISSING_KEY"), call.error);
+
+  const logged = ai.recentCalls(5);
+  ok("failed call is logged", logged.some((l) => (l as { status: string }).status === "blocked"), JSON.stringify(logged[0]));
+  ok("usage summary counts blocked attempt", ai.usageSummary().calls >= 1);
+  ok("blocked is not counted as error", (ai.usageSummary().errors ?? 0) === 0);
+
+  // ---------- backup / export / import ----------
+  console.log("\n[backup & export]");
+  const dump = backup.exportAll();
+  eq("dump app tag", dump.app, "ai-creator-lab");
+  ok("dump has tables", Object.keys(dump.tables).length > 5);
+  ok("dump includes assets", Array.isArray(dump.tables.assets) && dump.tables.assets.length > 0);
+  ok("dump includes metrics", dump.tables.metrics.length > 0);
+  ok("dump excludes secrets column", !JSON.stringify(dump.tables.providers).includes("sk-"), "no raw keys");
+
+  const backupResult = backup.createBackup();
+  ok("backup dir created", fs.existsSync(backupResult.dir));
+  ok("backup has db file", fs.existsSync(path.join(backupResult.dir, "ai-creator-lab.db")));
+  ok("backup size > 0", backupResult.sizeMB > 0);
+
+  // import into a fresh db to prove portability
+  const restoreRoot = fs.mkdtempSync(path.join(os.tmpdir(), "acl-restore-"));
+  closeDb();
+  process.env.AI_LAB_DATA_DIR = path.join(restoreRoot, "data");
+  // reset module registry so paths.ts is re-evaluated
+  const freshDb = (await import("../src/db/index")).getDb();
+  const report = backup.importAll(dump as unknown as Record<string, unknown>);
+  const restoredNodes = freshDb.prepare("SELECT COUNT(*) AS c FROM knowledge_nodes").get() as { c: number };
+  eq("restored knowledge count matches", restoredNodes.c, dump.tables.knowledge_nodes.length);
+  const restoredAssets = freshDb.prepare("SELECT COUNT(*) AS c FROM assets").get() as { c: number };
+  eq("restored assets count matches", restoredAssets.c, dump.tables.assets.length);
+  const restoredLocked = freshDb.prepare("SELECT is_locked FROM assets WHERE id = ?").get(a1) as { is_locked: number };
+  eq("locked flag survives import", restoredLocked.is_locked, 1);
+  const restoredMetrics = freshDb.prepare("SELECT impressions FROM metrics WHERE asset_id = ?").get(a1) as { impressions: number };
+  eq("metrics survive import", restoredMetrics.impressions, 1200);
+  ok("import reports counts", Object.keys(report.imported).length > 0);
+
+  // FTS rebuilt after import
+  const { searchAll: searchFresh } = (await import("../src/lib/asset/service")) as typeof import("../src/lib/asset/service");
+  const freshHits = searchFresh("正文");
+  ok("FTS rebuilt after import", freshHits.length > 0, JSON.stringify(freshHits.slice(0, 2)));
+
+  console.log("\n=== summary ===");
+  console.log(`  passed: ${passed}`);
+  console.log(`  failed: ${failed}`);
+  if (failures.length) {
+    console.log("\n  failures:");
+    for (const f of failures) console.log(`   - ${f}`);
+  }
+
+  closeDb();
+  // cleanup temp dirs
+  try {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(restoreRoot, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error("\nTEST RUN CRASHED:", err);
+  process.exit(1);
+});
