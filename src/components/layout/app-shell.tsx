@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { GlobalSearch } from "./global-search";
+import { QuickSparkModal } from "./quick-spark";
 
 const NAV = [
   { href: "/", label: "今日工作台", icon: LayoutDashboard },
@@ -62,6 +63,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [sparkOpen, setSparkOpen] = useState(false);
   const [exportFrameless, setExportFrameless] = useState(false);
   const { dark, toggle } = useTheme();
 
@@ -80,7 +82,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && e.shiftKey) {
+        e.preventDefault();
+        setSparkOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey) {
         e.preventDefault();
         setSearchOpen(true);
       }
@@ -120,7 +125,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-        <SidebarFooter dark={dark} onToggleTheme={toggle} onSearch={() => setSearchOpen(true)} />
+        <SidebarFooter
+          dark={dark}
+          onToggleTheme={toggle}
+          onSearch={() => setSearchOpen(true)}
+          onSpark={() => setSparkOpen(true)}
+        />
       </aside>
 
       {/* mobile drawer */}
@@ -155,7 +165,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 );
               })}
             </nav>
-            <SidebarFooter dark={dark} onToggleTheme={toggle} onSearch={() => setSearchOpen(true)} />
+            <SidebarFooter
+          dark={dark}
+          onToggleTheme={toggle}
+          onSearch={() => setSearchOpen(true)}
+          onSpark={() => setSparkOpen(true)}
+        />
           </aside>
         </div>
       )}
@@ -183,6 +198,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <QuickSparkModal open={sparkOpen} onClose={() => setSparkOpen(false)} />
     </div>
   );
 }
@@ -215,13 +231,22 @@ function SidebarFooter({
   dark,
   onToggleTheme,
   onSearch,
+  onSpark,
 }: {
   dark: boolean;
   onToggleTheme: () => void;
   onSearch: () => void;
+  onSpark: () => void;
 }) {
   return (
     <div className="border-t border-ink-100 px-2 py-2 dark:border-ink-800">
+      <button className="btn-ghost w-full justify-start" onClick={onSpark}>
+        <Lightbulb size={15} />
+        速记灵感
+        <kbd className="ml-auto rounded border border-ink-200 px-1 text-[10px] text-ink-400 dark:border-ink-700">
+          ⇧^K
+        </kbd>
+      </button>
       <button className="btn-ghost w-full justify-start" onClick={onSearch}>
         <Search size={15} />
         搜索
