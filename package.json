@@ -15,7 +15,8 @@
     "test:e2e:isolated": "tsx scripts/e2e-isolated.ts",
     "backup": "tsx scripts/backup.ts",
     "verify:storage": "tsx scripts/verify-storage.ts",
-    "export:video": "tsx scripts/export-video.ts"
+    "export:video": "tsx scripts/export-video.ts",
+    "build:netlify": "tsx scripts/build-netlify-site.ts"
   },
   "dependencies": {
     "@xyflow/react": "12.3.6",

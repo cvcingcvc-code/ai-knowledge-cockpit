@@ -1,4 +1,8 @@
-import path from "node:path";
+function baseNameWithoutExt(name: string): string {
+  const leaf = name.split(/[\\/]/).pop() ?? name;
+  const dot = leaf.lastIndexOf(".");
+  return dot > 0 ? leaf.slice(0, dot) : leaf;
+}
 
 export interface StructuredMeta {
   title: string;
@@ -45,7 +49,7 @@ export function structureContent(params: {
     }
   }
 
-  const fallbackTitle = path.basename(params.originalName, path.extname(params.originalName)) || "未命名文档";
+  const fallbackTitle = baseNameWithoutExt(params.originalName) || "未命名文档";
   const title = headings[0] || lines.find((l) => l.trim().length >= 4)?.trim().slice(0, 60) || fallbackTitle;
   const concepts = headings.slice(0, 8);
 

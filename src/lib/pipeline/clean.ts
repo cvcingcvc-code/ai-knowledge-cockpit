@@ -46,8 +46,12 @@ function stripTrackingFromUrls(text: string): { text: string; count: number } {
   return { text: out, count };
 }
 
+function utf8ByteLength(str: string): number {
+  return new TextEncoder().encode(str).length;
+}
+
 export function cleanText(input: string): CleanResult {
-  const bytesIn = Buffer.byteLength(input, "utf8");
+  const bytesIn = utf8ByteLength(input);
 
   // 1. Strip BOM & zero-width chars, normalize line endings
   let text = input
@@ -92,7 +96,7 @@ export function cleanText(input: string): CleanResult {
   }
 
   const cleaned = filtered.join("\n").trim() + "\n";
-  const bytesOut = Buffer.byteLength(cleaned, "utf8");
+  const bytesOut = utf8ByteLength(cleaned);
   const bytesSaved = Math.max(0, bytesIn - bytesOut);
   const savedPct = bytesIn > 0 ? Number(((bytesSaved / bytesIn) * 100).toFixed(1)) : 0;
 
