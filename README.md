@@ -166,6 +166,32 @@ set DEEPSEEK_API_KEY=sk-...
 | 内容创作 | 生成各平台草稿 | 2000 |
 | 内容审查 | 检查风格与合规 | 1200 |
 
+### 环境变量完整清单
+
+全部可选，不设也能跑（AI 功能会记为 `blocked`，其余功能正常）。Windows 用 `set`，macOS/Linux 用 `export`。
+
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| `AI_LAB_DATA_DIR` | `data` | 数据目录（相对项目根，或填绝对路径） |
+| `AI_LAB_DB_PATH` | `data/ai-creator-lab.db` | 数据库文件位置，优先级高于上一项 |
+| `PORT` | `3000` | 服务端口 |
+| `OPENAI_API_KEY` | — | OpenAI 兼容后端密钥（DeepSeek、通义、各类中转通用） |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 兼容后端的 Base URL |
+| `DEEPSEEK_API_KEY` | — | DeepSeek 专用密钥 |
+| `ANTHROPIC_API_KEY` | — | Claude 密钥 |
+| `GEMINI_API_KEY` | — | Gemini 密钥 |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地 Ollama 地址 |
+
+也可以放一个 `.env.local`（已被 `.gitignore` 忽略，不会误提交）：
+
+```ini
+# .env.local —— 仅本机生效，绝不提交
+OPENAI_API_KEY=sk-your-key-here
+OPENAI_BASE_URL=https://api.deepseek.com/v1
+```
+
+`providers` 表存的是**变量名**（如 `OPENAI_API_KEY`），不是密钥本体。换密钥只需改环境变量，不用动数据库。
+
 ---
 
 ## 七、常用命令
@@ -191,6 +217,7 @@ npm run backup          # 创建备份
 
 | 文档 | 内容 |
 |---|---|
+| [`RELEASE.md`](./RELEASE.md) | **v1.0.0 封版声明与最终验收结论** |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | 技术选型、分层、关键架构决策与踩坑记录 |
 | [`DATA_SCHEMA.md`](./DATA_SCHEMA.md) | 全部 42 张表的结构与设计理由 |
 | [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) | 已完成 / 未完成 / 未验证 功能清单 |

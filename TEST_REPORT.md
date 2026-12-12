@@ -204,7 +204,7 @@ PASS  no other live tags survive          → 除自建 <mark> 外无活标签
 | 10 | 检查 `/api/system` 路径 | 全部指向 `E:\AI-Migration-Test`，**未指向原项目** |
 | 11 | 中文全文检索「注意力」 | 命中 2 条，带高亮片段 |
 | 12 | 订阅源列表 | 14 条，PyTorch 地址为修正后的新地址 |
-| 13 | 数据计数比对 | 297/16/4/4/24/4/4/4/6 全部一致 |
+| 13 | 数据计数比对 | 297/16/4/4/24/4/4/4/6 全部一致（**迁移当次快照**；当前实况见 PROJECT_STATUS 第七节） |
 | 14 | 清理测试目录 | 已删除 |
 
 **这次测试发现的真实缺陷**：
@@ -219,6 +219,63 @@ tmp=./.caches/npm-tmp
 ```
 
 npm 会相对项目根解析，实测在主项目和迁移目录都正确落到各自的 `.caches/` 下。
+
+---
+
+## 六点五、远程独立恢复验证（v1.0.0 封版前）
+
+第六节测的是"目录搬迁"，本节测的是**"从零拿到 GitHub 仓库能否真的跑起来"**——更严苛，且**刻意不复用原项目任何产物**。
+
+**环境**：`E:\AI-Creator-Lab-CloneTest`（非 C 盘，全新目录）。原项目 `node_modules` 完全没有被参考。
+
+### 逐项结果
+
+| # | 验证项 | 结果 | 实测证据 |
+|---|---|---|---|
+| 1 | 按 README 安装依赖 | ✅ | `git clone` 后 `npm install` → 166 包，1 分 33 秒；`better-sqlite3` 原生模块本地重编译成功 |
+| 1b | 克隆产物纯净度 | ✅ | 无 `node_modules` / `.next` / `.caches` / `*.db`；`data/` 下仅 `backups/.gitkeep` 与 `files/.gitkeep` |
+| 2 | 正常构建并启动 | ✅ | `tsc --noEmit` 两套配置 0 错误；`npm run build` 29 条路由，1 分 10 秒；`npm run start` Ready in 1.8s |
+| 3 | 正常初始化数据库 | ✅ | `npm run db:migrate` → 17 张业务表，`user_version=2`，`integrity_check=ok`，WAL 模式 |
+| 4 | 通过备份恢复历史数据 | ✅ | 两种方式分别验证，见下表 |
+| 5 | 核心功能可用 | ✅ | 首页 200；8 个核心 API 全 200；中文检索「注意力」2 条、`Token` 3 条，高亮正常 |
+| 6 | 无依赖原开发目录的隐藏配置 | ✅ | 见下文三重检验 |
+| — | 单元测试 | ✅ | **103/103** |
+| — | 隔离端到端 | ✅ | **47/47** |
+
+### 第 4 项：两种恢复方式都做了实测
+
+**方式一 — SQLite 文件级恢复**
+
+```
+cp 归档/ai-creator-lab.db.backup  data/ai-creator-lab.db
+```
+
+- 复制后 SHA-256 仍为 `4f5435c3...42`，与归档清单一致
+- `integrity_check = ok`、`user_version = 2`
+- 各表计数：`feed_sources=14`、`feed_items=297`、`knowledge_nodes=12`、`knowledge_relations=11`、`providers=3`、`agents=6`、`settings=4`、`ai_calls=10`
+- **347 条核对通过**：`10 + 297 + 14 + 12 + 11 + 3 = 347`，与导出 JSON 完全吻合；差额 10 条即 `ai_calls`（调用日志按隐私设计不导出）
+
+**方式二 — JSON 导入恢复**
+
+先清空为 0 条空库，再 `POST /api/data`，请求体 `{"action":"import","dump":<导出JSON>}`：
+
+```json
+{"imported":{"feed_sources":14,"feed_items":297,"knowledge_nodes":12,
+"knowledge_relations":11,"providers":3,"agents":6,"settings":4},"skipped":[]}
+```
+
+- `skipped: []` —— 无一拒绝
+- 导入后库内 347 条，中文检索立即可用，12 张知识卡正常返回
+
+### 第 6 项：三重检验证明无隐藏依赖
+
+1. **代码层**：`grep -rn "AI-Projects|E:\\|E:/"` 于 `src/ scripts/ tests/ next.config.ts package.json` → **零命中**
+2. **数据层**：遍历 17 张业务表所有文本列，搜 `%AI-Projects%` / `E:%` / `C:\Users%` → **零命中**（数据库只存相对路径）
+3. **物理层（决定性）**：把整个目录（含 `node_modules`、`.next`、数据库）`mv` 到全新路径 `E:\AI-Creator-Lab-Portability`，在新路径直接 `npm run start` → **HTTP 200，检索正常**
+
+第 3 项是关键——如果存在任何指向旧路径的缓存或配置，目录一移动就会崩。它没有崩。
+
+**顺带发现**：`git status --ignored` 显示仅 `tsconfig.tsbuildinfo` / `tsconfig.scripts.tsbuildinfo` 两个未跟踪文件，均为 TypeScript 增量构建产物，已被 `.gitignore` 正确忽略，不含环境信息。
 
 ---
 
@@ -320,7 +377,7 @@ found 0 vulnerabilities
 1. **UI 交互未自动化测试**。测试覆盖 service 层与 HTTP API，**没有**浏览器点击、表单校验、拖拽图谱的自动化测试。界面是手工验证的。
 2. **未在真实浏览器矩阵测试**。仅验证于 Chrome（开发环境），未测 Firefox / Safari / 移动端真机。
 3. **未做并发压力测试**。SQLite + 单进程，非设计目标为高并发。多标签页同时写入未测。
-4. **未测大数据量性能**。当前 297 条情报、16 个知识节点，无法反映十万级时的检索与图谱性能。
+4. **未测大数据量性能**。当前 297 条情报、12 个知识节点，无法反映十万级时的检索与图谱性能。
 5. **真实模型调用未验证**。测试环境无任何 API Key，`ok` 路径（真实调用成功）**从未被执行过**，只验证了 `blocked` 与 `error` 路径。这是真实局限，不做宣称。
 6. **后台任务恢复未验证**。`jobs` 表已建但未接线，无测试可测。
 7. **macOS / Linux 未实测**。代码路径全用 `path.join` 与 `process.cwd()`，理论上跨平台，但只在 Windows 上跑过。
