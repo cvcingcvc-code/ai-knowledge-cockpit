@@ -121,6 +121,11 @@ async function main() {
 </body>
 </html>`;
   fs.writeFileSync(path.join(outDir, "index.html"), html, "utf8");
+  fs.writeFileSync(
+    path.join(outDir, "netlify.toml"),
+    `[build]\n  publish = "."\n\n[[headers]]\n  for = "/*"\n  [headers.values]\n    X-Frame-Options = "DENY"\n    X-Content-Type-Options = "nosniff"\n    Referrer-Policy = "strict-origin-when-cross-origin"\n    Permissions-Policy = "camera=(), microphone=(), geolocation=()"\n`,
+    "utf8"
+  );
   console.log(`[build-netlify] Static site built successfully at ${outDir}`);
 }
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { all, one, run } from "@/db";
 import { DATA_DIR, FILES_DIR, ensureDirs, toAbsolutePath, toStoredPath } from "@/lib/paths";
+import { safeJsonParse } from "@/lib/safe-json";
 import { createNode, addRelation } from "@/lib/knowledge/service";
 import { createInspiration } from "@/lib/inspiration/service";
 import { emitEvent, finishRun, startRun } from "@/lib/telemetry/emit";
@@ -53,12 +54,26 @@ export function sha256Buffer(buf: Buffer): string {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
+function sanitizeExtension(originalName: string): string {
+  const ext = path.extname(originalName).toLowerCase();
+  return /^\.[a-z0-9]{1,10}$/.test(ext) ? ext : ".bin";
+}
+
+function assertInsideDataDir(absPath: string) {
+  const resolvedBase = path.resolve(DATA_DIR);
+  const resolvedTarget = path.resolve(absPath);
+  if (!resolvedTarget.startsWith(resolvedBase + path.sep) && resolvedTarget !== resolvedBase) {
+    throw new Error("非法存储路径（越出数据目录边界）");
+  }
+}
+
 function saveRawFile(sha256: string, originalName: string, buf: Buffer): string {
   ensureDirs();
-  const ext = path.extname(originalName).toLowerCase() || ".bin";
+  const ext = sanitizeExtension(originalName);
   const dir = path.join(FILES_DIR, "raw", sha256.slice(0, 2));
-  fs.mkdirSync(dir, { recursive: true });
   const abs = path.join(dir, `${sha256}${ext}`);
+  assertInsideDataDir(abs);
+  fs.mkdirSync(dir, { recursive: true });
   if (!fs.existsSync(abs)) {
     fs.writeFileSync(abs, buf);
   }
@@ -131,8 +146,8 @@ export function ingestUploadedFile(params: {
         sha256,
         bytesIn: rawBytes,
         bytesOut: 0,
-        piiFindings: JSON.parse(existing.pii_findings_json || "[]"),
-        links: JSON.parse(existing.suggested_links_json || "[]"),
+        piiFindings: safeJsonParse<PiiFinding[]>(existing.pii_findings_json, []),
+        links: safeJsonParse<SuggestedLink[]>(existing.suggested_links_json, []),
         message: `文件已存在（与条目 #${existing.id} 重复）`,
       };
     }
@@ -446,10 +461,10 @@ export function getIngestItemDetail(id: number) {
     item,
     rawText,
     cleanedText,
-    piiFindings: JSON.parse(item.pii_findings_json || "[]") as PiiFinding[],
-    structured: JSON.parse(item.structured_json || "{}") as Partial<StructuredMeta>,
-    suggestedLinks: JSON.parse(item.suggested_links_json || "[]") as SuggestedLink[],
-    score: JSON.parse(item.score_json || "{}") as Partial<ScoreResult>,
+    piiFindings: safeJsonParse<PiiFinding[]>(item.pii_findings_json, []),
+    structured: safeJsonParse<Partial<StructuredMeta>>(item.structured_json, {}),
+    suggestedLinks: safeJsonParse<SuggestedLink[]>(item.suggested_links_json, []),
+    score: safeJsonParse<Partial<ScoreResult>>(item.score_json, {}),
   };
 }
 
@@ -473,6 +488,14 @@ export function approveIngestItem(params: {
   const runId = detail.item.run_id ?? startRun("upload", "manual");
   const title = (params.title || detail.structured.title || detail.item.original_name || "未命名").trim();
   const body = (params.editedText ?? detail.cleanedText ?? "").trim();
+
+  // Security: re-run PII gate if reviewer edited the content before approval.
+  if (typeof params.editedText === "string" && params.editedText.length > 0) {
+    const editedPii = scanPii(body);
+    if (editedPii.blocked) {
+      throw new Error("编辑后的正文包含高危敏感信息，已被隐私闸门二次拦截");
+    }
+  }
 
   let committedRef = "";
   let edgesAdded = 0;

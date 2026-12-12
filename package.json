@@ -11,6 +11,7 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "test": "tsx tests/run-tests.ts",
+    "test:coverage": "tsx scripts/coverage-report.ts",
     "test:e2e": "tsx tests/e2e-flow.ts",
     "test:e2e:isolated": "tsx scripts/e2e-isolated.ts",
     "backup": "tsx scripts/backup.ts",

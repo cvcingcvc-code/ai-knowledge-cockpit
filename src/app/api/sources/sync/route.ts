@@ -1,5 +1,4 @@
-import { NextRequest } from "next/server";
-import { asObject, ok, serverError, str } from "@/lib/api";
+import { ok, serverError } from "@/lib/api";
 import { getAiLearningLabMeta, syncAiLearningLab } from "@/lib/sources/ai-learning-lab";
 
 export const runtime = "nodejs";
@@ -13,16 +12,11 @@ export async function GET() {
   }
 }
 
-export async function POST(req: NextRequest) {
+export async function POST() {
   try {
-    let overrideDir: string | undefined;
-    try {
-      const body = asObject(await req.json());
-      overrideDir = str(body.dir) || undefined;
-    } catch {
-      /* empty body allowed */
-    }
-    const outcome = syncAiLearningLab(overrideDir);
+    // Security: never accept arbitrary filesystem paths from HTTP request body.
+    // Source directory is strictly controlled via AI_LEARNING_LAB_DIR or settings table.
+    const outcome = syncAiLearningLab();
     return ok(outcome, { status: outcome.ok ? 200 : 400 });
   } catch (err) {
     return serverError(err);

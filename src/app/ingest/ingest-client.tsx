@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { Upload, FileText, ShieldAlert, CheckCircle2, Ban, ArrowRight } from "lucide-react";
+import { safeJsonParse } from "@/lib/safe-json";
 import type { IngestItemRow } from "@/lib/pipeline/runner";
 
 interface UploadOutcomeItem {
@@ -171,7 +172,7 @@ export function IngestClient({ initialItems }: { initialItems: IngestItemRow[] }
         ) : (
           <div className="divide-y divide-ink-100 dark:divide-ink-800">
             {filtered.map((item) => {
-              const score = JSON.parse(item.score_json || "{}") as { total?: number };
+              const score = safeJsonParse<{ total?: number }>(item.score_json, {});
               return (
                 <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
                   <div className="flex items-center gap-2.5">

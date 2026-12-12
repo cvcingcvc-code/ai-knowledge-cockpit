@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { one, run } from "@/db";
 import { addRelation, getNodeBySlug } from "@/lib/knowledge/service";
+import { safeJsonParse } from "@/lib/safe-json";
 import { emitEvent, finishRun, startRun } from "@/lib/telemetry/emit";
 import { cleanText } from "@/lib/pipeline/clean";
 
@@ -80,7 +81,7 @@ export function getAiLearningLabDir(): string | null {
 
 function readGitShortSha(dir: string): string | null {
   try {
-    return execSync("git rev-parse --short HEAD", {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], {
       cwd: dir,
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 3000,
@@ -241,9 +242,10 @@ export function syncAiLearningLab(overrideDir?: string): SyncOutcome {
     const prevHashesRow = one<{ value: string }>(
       `SELECT value FROM settings WHERE key = 'ai_learning_lab_sync_hashes'`
     );
-    const prevHashes: Record<string, string> = prevHashesRow
-      ? JSON.parse(prevHashesRow.value || "{}")
-      : {};
+    const prevHashes: Record<string, string> = safeJsonParse<Record<string, string>>(
+      prevHashesRow?.value,
+      {}
+    );
     const nextHashes: Record<string, string> = { ...prevHashes };
 
     // 1. Load EXPERIMENT_REGISTRY.json

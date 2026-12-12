@@ -20,19 +20,20 @@ import { computeFrameState } from "@/lib/telemetry/deterministic";
 import type { PipelineEvent, PipelineRun, TelemetryGlobalStats } from "@/lib/telemetry/types";
 import type { AiLearningLabMeta } from "@/lib/sources/ai-learning-lab";
 import { cleanText } from "@/lib/pipeline/clean";
-import { scanPii, redactText, type PiiFinding } from "@/lib/pipeline/pii";
-import { structureContent, type StructuredMeta } from "@/lib/pipeline/structure";
-import { scoreContent, type ScoreResult } from "@/lib/pipeline/score";
-import { TopologyCanvas, type TopologyEdge, type TopologyNode } from "@/components/telemetry/topology-canvas";
+import { scanPii, redactText } from "@/lib/pipeline/pii";
+import { structureContent } from "@/lib/pipeline/structure";
+import { scoreContent } from "@/lib/pipeline/score";
+import { safeJsonParse } from "@/lib/safe-json";
+import { TopologyCanvas, type TopologyEdge } from "@/components/telemetry/topology-canvas";
 import { BentoCards } from "@/components/telemetry/bento-cards";
 import { TerminalPanel } from "@/components/telemetry/terminal-panel";
-
-interface FullNode extends TopologyNode {
-  one_liner: string;
-  principle: string;
-  experiment: string;
-  source_ref: string | null;
-}
+import {
+  executeBrowserUploadPipeline,
+  matchLinksInBrowser,
+  sha256Hex,
+  type ClientStagedItem,
+  type FullNode,
+} from "./browser-pipeline";
 
 interface SnapshotData {
   exportedAt: string;
@@ -42,22 +43,6 @@ interface SnapshotData {
   edges: TopologyEdge[];
   labMeta: AiLearningLabMeta;
   hasVideo: boolean;
-}
-
-interface ClientStagedItem {
-  id: number;
-  filename: string;
-  sha256: string;
-  rawText: string;
-  cleanedText: string;
-  bytesIn: number;
-  bytesOut: number;
-  piiFindings: PiiFinding[];
-  meta?: StructuredMeta;
-  links: Array<{ nodeId: number; slug: string; title: string; domain: string; score: number; reason: string }>;
-  score?: ScoreResult;
-  state: "staged" | "blocked" | "committed" | "rejected";
-  createdAt: string;
 }
 
 interface ClientInspiration {
@@ -71,55 +56,46 @@ interface ClientInspiration {
 
 const STORAGE_KEY = "akc_netlify_overlay_v1";
 
-async function sha256Hex(text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
+/** Scales the exact 1080x1350 cockpit board seamlessly to fit any viewport width. */
+function ResponsiveCockpitFrame({ children }: { children: React.ReactNode }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState<number>(1);
 
-function matchLinksInBrowser(text: string, concepts: string[], nodes: FullNode[], limit = 5) {
-  const bag = new Set<string>();
-  for (const c of concepts) {
-    for (const part of c.replace(/[^\p{L}\p{N}\s-]/gu, " ").trim().split(/\s+/)) {
-      if (part.length >= 2) bag.add(part.toLowerCase());
-    }
-  }
-  for (const w of (text.match(/[A-Za-z][A-Za-z0-9_-]{2,}/g) ?? []).slice(0, 30)) {
-    bag.add(w.toLowerCase());
-  }
-  for (const w of (text.match(/[\u4e00-\u9fff]{2,6}/g) ?? []).slice(0, 30)) {
-    bag.add(w);
-  }
-  const kws = Array.from(bag).slice(0, 14);
-  const scored = nodes
-    .map((n) => {
-      const hayTitle = n.title.toLowerCase();
-      const hayBody = `${n.one_liner} ${n.principle}`.toLowerCase();
-      let score = 0;
-      const hits: string[] = [];
-      for (const kw of kws) {
-        if (hayTitle.includes(kw)) {
-          score += 0.25;
-          hits.push(kw);
-        } else if (hayBody.includes(kw)) {
-          score += 0.12;
-          hits.push(kw);
-        }
-      }
-      return {
-        nodeId: n.id,
-        slug: n.slug,
-        title: n.title,
-        domain: n.domain,
-        score: Number(Math.min(0.99, score).toFixed(2)),
-        reason: `命中: ${hits.slice(0, 3).join(", ")}`,
-      };
-    })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score);
-  return scored.slice(0, limit);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const update = () => {
+      const avail = el.clientWidth;
+      if (avail > 0) setScale(Math.min(1, avail / 1080));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <div ref={wrapRef} className="w-full overflow-hidden pb-4">
+      <div
+        className="mx-auto"
+        style={{
+          width: Math.round(1080 * scale),
+          height: Math.round(1350 * scale),
+        }}
+      >
+        <div
+          style={{
+            width: 1080,
+            height: 1350,
+            transform: `scale(${scale})`,
+            transformOrigin: "top left",
+          }}
+        >
+          {children}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function App() {
@@ -127,14 +103,12 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"cockpit" | "ingest" | "review" | "knowledge">("cockpit");
 
-  // Local interactive overlay persisted in localStorage
   const [extraNodes, setExtraNodes] = useState<FullNode[]>([]);
   const [extraEdges, setExtraEdges] = useState<TopologyEdge[]>([]);
   const [extraRuns, setExtraRuns] = useState<Array<{ run: PipelineRun; events: PipelineEvent[] }>>([]);
   const [stagedItems, setStagedItems] = useState<ClientStagedItem[]>([]);
   const [inspirations, setInspirations] = useState<ClientInspiration[]>([]);
 
-  // Cockpit playback state
   const [selectedRunId, setSelectedRunId] = useState<number>(1);
   const [frame, setFrame] = useState<number>(0);
   const [playing, setPlaying] = useState<boolean>(true);
@@ -149,7 +123,7 @@ function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const fps = 60;
-  const totalFrames = 900; // 15s @ 60fps
+  const totalFrames = 900;
 
   useEffect(() => {
     fetch("/snapshot.json")
@@ -165,19 +139,13 @@ function App() {
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
 
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const p = JSON.parse(saved);
-        setExtraNodes(p.extraNodes ?? []);
-        setExtraEdges(p.extraEdges ?? []);
-        setExtraRuns(p.extraRuns ?? []);
-        setStagedItems(p.stagedItems ?? []);
-        setInspirations(p.inspirations ?? []);
-      }
-    } catch {
-      /* ignore */
-    }
+    const saved = safeJsonParse<Record<string, unknown>>(localStorage.getItem(STORAGE_KEY), {});
+    if (Array.isArray(saved.extraNodes)) setExtraNodes(saved.extraNodes as FullNode[]);
+    if (Array.isArray(saved.extraEdges)) setExtraEdges(saved.extraEdges as TopologyEdge[]);
+    if (Array.isArray(saved.extraRuns))
+      setExtraRuns(saved.extraRuns as Array<{ run: PipelineRun; events: PipelineEvent[] }>);
+    if (Array.isArray(saved.stagedItems)) setStagedItems(saved.stagedItems as ClientStagedItem[]);
+    if (Array.isArray(saved.inspirations)) setInspirations(saved.inspirations as ClientInspiration[]);
   }, []);
 
   useEffect(() => {
@@ -187,7 +155,7 @@ function App() {
         JSON.stringify({ extraNodes, extraEdges, extraRuns, stagedItems, inspirations })
       );
     } catch {
-      /* ignore */
+      /* ignore quota errors */
     }
   }, [extraNodes, extraEdges, extraRuns, stagedItems, inspirations]);
 
@@ -299,183 +267,26 @@ function App() {
 
   const runBrowserUploadPipeline = async (files: Array<{ name: string; text: string }>) => {
     if (files.length === 0) return;
-    const runId = Math.max(100, ...allRuns.map((r) => r.run.id)) + 1;
-    const startedAt = new Date().toISOString();
-    const events: PipelineEvent[] = [];
-    let seq = 0;
-    const pushEv = (
-      stage: PipelineEvent["stage"],
-      status: PipelineEvent["status"],
-      message: string,
-      extra?: Partial<PipelineEvent>
-    ) => {
-      seq++;
-      events.push({
-        id: runId * 1000 + seq,
-        run_id: runId,
-        seq,
-        ts: new Date().toISOString(),
-        stage,
-        status,
-        item_ref: extra?.item_ref ?? `upload:${runId}`,
-        source: "upload",
-        bytes_in: extra?.bytes_in ?? null,
-        bytes_out: extra?.bytes_out ?? null,
-        duration_ms: extra?.duration_ms ?? 2,
-        message: redactText(message),
-        data_json: "{}",
-      });
-    };
+    const nextRunId = Math.max(100, ...allRuns.map((r) => r.run.id)) + 1;
+    const nextItemIdStart = Math.max(0, ...stagedItems.map((s) => s.id)) + 1;
+    const result = await executeBrowserUploadPipeline({
+      files,
+      nextRunId,
+      nextItemIdStart,
+      existingStaged: stagedItems,
+      nodes: allNodes,
+    });
 
-    const newStaged: ClientStagedItem[] = [];
-    let summaryMsg = "";
-
-    for (const f of files) {
-      const ext = f.name.includes(".") ? f.name.slice(f.name.lastIndexOf(".")).toLowerCase() : "";
-      const rawBytes = new TextEncoder().encode(f.text).length;
-      const sha = await sha256Hex(f.text);
-      const itemRef = `upload:${sha.slice(0, 8)}`;
-
-      pushEv("INGEST", "start", `ingest ${f.name} (${rawBytes} B)`, { item_ref: itemRef, bytes_in: rawBytes });
-
-      const dup = stagedItems.find((s) => s.sha256 === sha);
-      if (dup) {
-        pushEv("DEDUP", "dropped", `DROPPED duplicate ${f.name} (matches #${dup.id})`, {
-          item_ref: itemRef,
-          bytes_in: rawBytes,
-          bytes_out: 0,
-        });
-        summaryMsg = `重复文件已拦截：${f.name}（与条目 #${dup.id} 相同）`;
-        continue;
-      }
-
-      pushEv("DEDUP", "kept", `KEPT new sha256:${sha.slice(0, 10)}`, { item_ref: itemRef, bytes_in: rawBytes });
-
-      if (![".md", ".markdown", ".txt", ".html", ".htm", ".json"].includes(ext)) {
-        const id = Date.now() + Math.floor(Math.random() * 100);
-        pushEv("EXTRACT", "blocked", `UNSUPPORTED ${ext || "(none)"} (${f.name})`, { item_ref: `ingest:${id}` });
-        newStaged.push({
-          id,
-          filename: f.name,
-          sha256: sha,
-          rawText: f.text.slice(0, 4000),
-          cleanedText: "",
-          bytesIn: rawBytes,
-          bytesOut: 0,
-          piiFindings: [],
-          links: [],
-          state: "blocked",
-          createdAt: startedAt,
-        });
-        summaryMsg = `暂不支持 ${ext} 格式，已原样拦截`;
-        continue;
-      }
-
-      const cleaned = cleanText(f.text);
-      pushEv("CLEAN", "ok", `clean ${cleaned.bytesIn}B -> ${cleaned.bytesOut}B (-${cleaned.savedPct}%)`, {
-        item_ref: itemRef,
-        bytes_in: cleaned.bytesIn,
-        bytes_out: cleaned.bytesOut,
-      });
-
-      const pii = scanPii(cleaned.cleaned);
-      const id = Math.max(1, ...stagedItems.map((s) => s.id), ...newStaged.map((s) => s.id)) + 1;
-      if (pii.blocked) {
-        const types = Array.from(new Set(pii.findings.filter((x) => x.severity === "high").map((x) => x.type)));
-        pushEv("PII_GATE", "blocked", `BLOCKED high-risk PII (${types.join(", ")}) count=${pii.findings.length}`, {
-          item_ref: `ingest:${id}`,
-        });
-        newStaged.push({
-          id,
-          filename: f.name,
-          sha256: sha,
-          rawText: f.text,
-          cleanedText: "",
-          bytesIn: cleaned.bytesIn,
-          bytesOut: cleaned.bytesOut,
-          piiFindings: pii.findings,
-          links: [],
-          state: "blocked",
-          createdAt: startedAt,
-        });
-        summaryMsg = `隐私闸门已拦截高危信息（${types.join(", ")}）！日志不含原文`;
-        continue;
-      }
-
-      if (pii.hasWarn) {
-        pushEv("PII_GATE", "warn", `PII warn count=${pii.findings.length}`, { item_ref: itemRef });
-      } else {
-        pushEv("PII_GATE", "ok", `PII gate clear`, { item_ref: itemRef });
-      }
-
-      const structured = structureContent({
-        cleanedText: cleaned.cleaned,
-        originalName: f.name,
-        origin: "upload",
-        source: "upload",
-        sha256: sha,
-      });
-      pushEv("STRUCTURE", "ok", `frontmatter ok concepts:${structured.meta.concepts.length}`, { item_ref: itemRef });
-
-      const links = matchLinksInBrowser(cleaned.cleaned, structured.meta.concepts, allNodes, 5);
-      pushEv(
-        "LINK",
-        "ok",
-        links.length > 0 ? `link -> ${links[0].slug} (${links[0].score})` : `link -> no close match`,
-        { item_ref: itemRef }
-      );
-
-      const score = scoreContent({
-        cleanedText: cleaned.cleaned,
-        meta: structured.meta,
-        links,
-        hasPiiWarn: pii.hasWarn,
-      });
-      pushEv("SCORE", "ok", `score ${score.total} / 100`, { item_ref: itemRef });
-      pushEv("STAGE", "ok", `staged ingest:${id} (${structured.meta.title})`, {
-        item_ref: `ingest:${id}`,
-        bytes_in: cleaned.bytesIn,
-        bytes_out: cleaned.bytesOut,
-      });
-
-      newStaged.push({
-        id,
-        filename: f.name,
-        sha256: sha,
-        rawText: f.text,
-        cleanedText: structured.markdownWithFrontmatter,
-        bytesIn: cleaned.bytesIn,
-        bytesOut: cleaned.bytesOut,
-        piiFindings: pii.findings,
-        meta: structured.meta,
-        links,
-        score,
-        state: "staged",
-        createdAt: startedAt,
-      });
-      summaryMsg = `${f.name} 清洗完成（-${cleaned.savedPct}%），评分 ${score.total}/100，已进入待复核台`;
+    if (result.newStaged.length > 0) {
+      setStagedItems((prev) => [...result.newStaged, ...prev]);
+      setSelectedReviewId(result.newStaged[0].id);
+      setCheckedLinks(result.newStaged[0].links.slice(0, 2).map((l) => l.nodeId));
     }
-
-    const newRun: PipelineRun = {
-      id: runId,
-      kind: "upload",
-      trigger: "manual",
-      status: newStaged.some((x) => x.state === "blocked") ? "partial" : "succeeded",
-      started_at: startedAt,
-      finished_at: new Date().toISOString(),
-      summary_json: "{}",
-    };
-
-    if (newStaged.length > 0) {
-      setStagedItems((prev) => [...newStaged, ...prev]);
-      setSelectedReviewId(newStaged[0].id);
-      setCheckedLinks(newStaged[0].links.slice(0, 2).map((l) => l.nodeId));
-    }
-    setExtraRuns((prev) => [{ run: newRun, events }, ...prev]);
-    setSelectedRunId(runId);
+    setExtraRuns((prev) => [{ run: result.run, events: result.events }, ...prev]);
+    setSelectedRunId(result.run.id);
     setFrame(0);
     setPlaying(true);
-    setToast(summaryMsg || `已运行清洗管道 Run #${runId}`);
+    setToast(result.summaryMsg);
   };
 
   const handleBrowserFiles = async (fileList: File[]) => {
@@ -551,7 +362,7 @@ function App() {
     pushEv("LINK", "ok", links.length > 0 ? `spark -> ${links[0].slug} (${links[0].score})` : `spark -> no close node`);
     const score = scoreContent({ cleanedText: cleaned.cleaned, meta: structured.meta, links, hasPiiWarn: pii.hasWarn });
     pushEv("SCORE", "ok", `score ${score.total} / 100`);
-    const id = Date.now();
+    const id = Math.max(0, ...inspirations.map((x) => x.id)) + 1;
     pushEv("COMMIT", "ok", `COMMIT inspiration:${id} (score ${score.total})`);
 
     setInspirations((prev) => [
@@ -597,10 +408,9 @@ function App() {
     if (item.state === "blocked") return;
     const newNodeId = Math.max(1000, ...allNodes.map((n) => n.id)) + 1;
     const title = item.meta?.title || item.filename;
-    const slug = `user-${newNodeId}`;
     const newNode: FullNode = {
       id: newNodeId,
-      slug,
+      slug: `user-${newNodeId}`,
       title,
       domain: item.meta?.tags?.[0] || "agent",
       level: 2,
@@ -619,9 +429,7 @@ function App() {
 
     setExtraNodes((prev) => [...prev, newNode]);
     setExtraEdges((prev) => [...prev, ...newEdges]);
-    setStagedItems((prev) =>
-      prev.map((x) => (x.id === item.id ? { ...x, state: "committed" } : x))
-    );
+    setStagedItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, state: "committed" } : x)));
     setToast(`已批准入知识库：「${title}」已长入 3D 拓扑图（+${newEdges.length} 条关联边）`);
     setTab("cockpit");
   };
@@ -676,7 +484,6 @@ function App() {
 
   return (
     <div className="min-h-screen bg-[#F3F2EE] text-[#16161D]">
-      {/* Global top nav */}
       <header className="sticky top-0 z-30 border-b border-[#E4E2DC] bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-2 px-4 py-2.5">
           <div className="flex items-center gap-2.5">
@@ -752,7 +559,6 @@ function App() {
           </div>
         )}
 
-        {/* TAB 1: COCKPIT */}
         {tab === "cockpit" && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E4E2DC] bg-white px-3.5 py-2 text-xs">
@@ -810,7 +616,7 @@ function App() {
                 </button>
               </div>
               <div className="flex items-center gap-2 text-[11px] text-[#6B6B76]">
-                <span>拖拽 .md/.txt 文件到拓扑图即可实时清洗</span>
+                <span>悬停节点查看详情 · 拖拽 .md/.txt 到拓扑图实时清洗</span>
                 {extraRuns.length > 0 && (
                   <button
                     onClick={resetLocalOverlay}
@@ -823,10 +629,9 @@ function App() {
               </div>
             </div>
 
-            {/* 1080x1350 Cockpit Board */}
-            <div className="overflow-x-auto pb-4">
+            <ResponsiveCockpitFrame>
               <div
-                className="mx-auto flex flex-col justify-between rounded-2xl border border-[#E4E2DC] bg-[#F3F2EE] p-3.5 shadow-sm"
+                className="flex flex-col justify-between rounded-2xl border border-[#E4E2DC] bg-[#F3F2EE] p-3.5 shadow-sm"
                 style={{ width: 1080, height: 1350, boxSizing: "border-box" }}
               >
                 <div className="flex h-[58px] items-center justify-between rounded-[14px] border border-[#E4E2DC] bg-white px-4">
@@ -891,11 +696,10 @@ function App() {
                   />
                 </div>
               </div>
-            </div>
+            </ResponsiveCockpitFrame>
           </div>
         )}
 
-        {/* TAB 2: INGEST */}
         {tab === "ingest" && (
           <div className="space-y-4">
             <div className="rounded-2xl border-2 border-dashed border-[#E4E2DC] bg-white p-10 text-center">
@@ -985,7 +789,6 @@ function App() {
           </div>
         )}
 
-        {/* TAB 3: REVIEW */}
         {tab === "review" && (
           <div className="rounded-2xl border border-[#E4E2DC] bg-white p-4">
             <div className="mb-3 flex items-center justify-between">
@@ -1055,7 +858,7 @@ function App() {
 
                       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                         <div>
-                          <div className="mb-1 text-[11px] font-semibold text-[#6B6B76]">原文（raw）</div>
+                          <div className="mb-1 text-[11px] font-semibold text-[#6B6B76]">原文（脱敏预览）</div>
                           <pre className="h-44 overflow-auto rounded-lg border border-[#E4E2DC] bg-[#F3F2EE] p-2.5 text-[11px] whitespace-pre-wrap">
                             {redactText(activeReview.rawText)}
                           </pre>
@@ -1120,7 +923,7 @@ function App() {
                         </button>
                         <button
                           onClick={() => rejectStaged(activeReview.id)}
-                          className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[#D2463C]/40 px-3 py-1.5 text-xs font-medium text-[#D2463C] hover:bg-[#D2463C]/10"
+                          className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[#D2463C]/40 px-3.5 py-1.5 text-xs font-medium text-[#D2463C] hover:bg-[#D2463C]/10"
                         >
                           <X size={13} /> 拒绝
                         </button>
@@ -1133,7 +936,6 @@ function App() {
           </div>
         )}
 
-        {/* TAB 4: KNOWLEDGE */}
         {tab === "knowledge" && (
           <div className="space-y-3">
             <div className="flex items-center gap-2 rounded-xl border border-[#E4E2DC] bg-white px-3 py-2">
@@ -1194,7 +996,6 @@ function App() {
         )}
       </main>
 
-      {/* Quick Spark Modal */}
       {sparkOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-[#16161D]/40 px-4 pt-24 backdrop-blur-[1px]">
           <div className="w-full max-w-lg rounded-2xl border border-[#E4E2DC] bg-white p-4 shadow-xl">
@@ -1234,7 +1035,6 @@ function App() {
         </div>
       )}
 
-      {/* 60fps Video Preview Modal */}
       {videoOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#16161D]/70 p-4 backdrop-blur-sm">
           <div className="relative max-h-[92vh] w-full max-w-[460px] overflow-hidden rounded-2xl border border-[#E4E2DC] bg-white p-3 shadow-2xl">
