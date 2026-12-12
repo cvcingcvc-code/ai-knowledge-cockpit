@@ -176,9 +176,9 @@ function Brand({ compact = false }: { compact?: boolean }) {
         AI
       </span>
       <span className="flex flex-col leading-tight">
-        <span className="text-[13px] font-semibold text-ink-900 dark:text-ink-50">Creator Lab</span>
+        <span className="text-[13px] font-semibold text-ink-900 dark:text-ink-50">Knowledge Cockpit</span>
         {!compact && (
-          <span className="text-[10px] text-ink-400">知识与创作工作台</span>
+          <span className="text-[10px] text-ink-400">真实数据知识驾驶舱</span>
         )}
       </span>
     </Link>
