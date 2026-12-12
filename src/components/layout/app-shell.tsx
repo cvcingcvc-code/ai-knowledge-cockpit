@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
+  Activity,
+  Upload,
   Radar,
   BookOpen,
   Network,
@@ -25,6 +27,8 @@ import { GlobalSearch } from "./global-search";
 
 const NAV = [
   { href: "/", label: "今日工作台", icon: LayoutDashboard },
+  { href: "/telemetry", label: "实时驾驶舱", icon: Activity },
+  { href: "/ingest", label: "文件接入台", icon: Upload },
   { href: "/feed", label: "AI 情报", icon: Radar },
   { href: "/knowledge", label: "知识百科", icon: BookOpen },
   { href: "/graph", label: "知识图谱", icon: Network },
@@ -32,7 +36,7 @@ const NAV = [
   { href: "/topics", label: "选题研究", icon: Target },
   { href: "/studio", label: "创作工作室", icon: PenLine },
   { href: "/assets", label: "资产库", icon: Archive },
-  { href: "/review", label: "数据复盘", icon: BarChart3 },
+  { href: "/review", label: "复核与复盘", icon: BarChart3 },
   { href: "/settings", label: "系统设置", icon: Settings },
 ];
 
@@ -58,7 +62,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [exportFrameless, setExportFrameless] = useState(false);
   const { dark, toggle } = useTheme();
+
+  useEffect(() => {
+    if (pathname === "/telemetry" && typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      setExportFrameless(sp.get("export") === "1");
+    } else {
+      setExportFrameless(false);
+    }
+  }, [pathname]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -66,7 +80,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey) {
         e.preventDefault();
         setSearchOpen(true);
       }
@@ -74,6 +88,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  if (exportFrameless) {
+    return <>{children}</>;
+  }
 
   return (
     <div className="flex min-h-screen">

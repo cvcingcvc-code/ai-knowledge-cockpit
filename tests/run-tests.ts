@@ -426,6 +426,15 @@ async function main() {
   });
   ok("inspiration pipeline blocks high-risk PII", !sparkBlocked.ok && sparkBlocked.blocked === true);
 
+  // ---------- stage 3: deterministic telemetry ----------
+  console.log("\n[deterministic telemetry]");
+  const { computeFrameState } = await import("../src/lib/telemetry/deterministic");
+  const runForDet = telemetry.getRunWithEvents(up1.runId)!;
+  const sA = computeFrameState(runForDet.events, 420, 900, 60);
+  const sB = computeFrameState(runForDet.events, 420, 900, 60);
+  eq("computeFrameState is bit-identical across calls", sA, sB);
+  ok("computeFrameState empty events produces 0 packets", computeFrameState([], 100, 900, 60).activePackets.length === 0);
+
   console.log("\n=== summary ===");
   console.log(`  passed: ${passed}`);
   console.log(`  failed: ${failed}`);
