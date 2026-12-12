@@ -364,6 +364,68 @@ async function main() {
   const piiClean = pii.scanPii("gradient descent loss 14.7361");
   ok("pii clean text passes", !piiClean.blocked && piiClean.findings.length === 0);
 
+  // ---------- stage 2: pipelines (upload, inspiration, source_sync) ----------
+  console.log("\n[pipelines]");
+  const runner = await import("../src/lib/pipeline/runner");
+  const sampleMd = Buffer.from(
+    "\uFEFF# 梯度下降实操笔记\n\n\n学习率从 1e-4 到 2e-4，参考 https://example.com/gd?utm_source=x&id=1\n\n## 核心原理\n通过损失函数梯度更新参数，验证 loss=14.7361。\n",
+    "utf8"
+  );
+  const up1 = runner.ingestUploadedFile({ filename: "gd-note.md", buffer: sampleMd });
+  eq("upload 1 staged", up1.state, "staged");
+  ok("upload 1 cleaned saves bytes", up1.bytesOut < up1.bytesIn && !!up1.score && up1.score.total > 30);
+
+  const upDup = runner.ingestUploadedFile({ filename: "gd-note.md", buffer: sampleMd });
+  eq("upload duplicate dropped", upDup.state, "dropped");
+  eq("duplicate points to first item", upDup.duplicateOf, up1.itemId);
+
+  const upPdf = runner.ingestUploadedFile({ filename: "paper.pdf", buffer: Buffer.from("%PDF-1.4 fake") });
+  eq("unsupported pdf blocked", upPdf.state, "blocked");
+
+  const secretKey = "sk-testsecretkey9999888877776666";
+  const upSecret = runner.ingestUploadedFile({
+    filename: "leak.md",
+    buffer: Buffer.from(`# Secret Test\nAPI_KEY=${secretKey}\n`, "utf8"),
+  });
+  eq("high-risk PII blocked", upSecret.state, "blocked");
+  const secretRun = telemetry.getRunWithEvents(upSecret.runId);
+  ok(
+    "secret never appears in telemetry messages",
+    !!secretRun && secretRun.events.every((e) => !e.message.includes(secretKey))
+  );
+
+  let approveBlockedThrew = false;
+  try {
+    runner.approveIngestItem({ id: upSecret.itemId!, target: "knowledge" });
+  } catch {
+    approveBlockedThrew = true;
+  }
+  ok("blocked item cannot be approved", approveBlockedThrew);
+
+  const approved = runner.approveIngestItem({
+    id: up1.itemId!,
+    target: "knowledge",
+    linkNodeIds: [k1],
+  });
+  ok("approve staged item commits knowledge + edge", approved.committedRef.startsWith("knowledge:") && approved.edgesAdded >= 1);
+
+  const patchRes = runner.exportLessonPatch(up1.itemId!);
+  ok("exportLessonPatch writes md and note", patchRes.mdPath.endsWith(".md") && patchRes.notePath.endsWith(".txt"));
+
+  const spark1 = inspiration.submitInspirationWithPipeline({
+    raw_text: "梯度下降在学习率过大时会发散，可以用动画展示 loss 曲线震荡",
+    link_url: "https://example.com/spark",
+  });
+  ok("inspiration pipeline commits", spark1.ok && !!spark1.id && !spark1.duplicate);
+  const sparkDup = inspiration.submitInspirationWithPipeline({
+    raw_text: "梯度下降在学习率过大时会发散，可以用动画展示 loss 曲线震荡",
+  });
+  ok("inspiration pipeline deduplicates", sparkDup.ok && sparkDup.duplicate === true);
+  const sparkBlocked = inspiration.submitInspirationWithPipeline({
+    raw_text: `leak ${secretKey}`,
+  });
+  ok("inspiration pipeline blocks high-risk PII", !sparkBlocked.ok && sparkBlocked.blocked === true);
+
   console.log("\n=== summary ===");
   console.log(`  passed: ${passed}`);
   console.log(`  failed: ${failed}`);

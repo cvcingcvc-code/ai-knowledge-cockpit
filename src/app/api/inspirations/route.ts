@@ -6,6 +6,7 @@ import {
   getInspiration,
   listInspirations,
   setAiAnalysis,
+  submitInspirationWithPipeline,
   updateInspiration,
 } from "@/lib/inspiration/service";
 import { invokeAgent, checkReadiness } from "@/lib/ai/provider";
@@ -74,13 +75,26 @@ export async function POST(req: NextRequest) {
 
     const text = str(body.raw_text).trim();
     if (!text) return bad("灵感内容不能为空");
-    const id = createInspiration({
+    const outcome = submitInspirationWithPipeline({
       raw_text: text,
       kind: str(body.kind, "thought"),
       link_url: str(body.link_url) || undefined,
       tags: str(body.tags),
     });
-    return ok({ item: getInspiration(id) }, { status: 201 });
+    if (outcome.blocked) {
+      return bad(outcome.message, 422);
+    }
+    return ok(
+      {
+        item: outcome.item,
+        runId: outcome.runId,
+        duplicate: outcome.duplicate ?? false,
+        links: outcome.links,
+        score: outcome.score,
+        message: outcome.message,
+      },
+      { status: 201 }
+    );
   } catch (err) {
     return serverError(err);
   }

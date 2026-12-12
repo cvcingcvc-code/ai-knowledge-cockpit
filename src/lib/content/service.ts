@@ -1,4 +1,5 @@
 import { all, one, run } from "@/db";
+import { emitEvent, finishRun, startRun } from "@/lib/telemetry/emit";
 import { wordCount } from "@/lib/utils";
 import { PLATFORMS, STAGES, platformLabel, stageLabel } from "./constants";
 
@@ -69,7 +70,21 @@ export function createContent(input: {
       wordCount(body),
     ]
   );
-  return Number(info.lastInsertRowid);
+  const id = Number(info.lastInsertRowid);
+  try {
+    const runId = startRun("content", "api");
+    emitEvent(runId, {
+      stage: "CONTENT",
+      status: "ok",
+      itemRef: `content:${id}`,
+      source: "studio",
+      message: `content #${id} created (${input.stage ?? "draft"})`,
+    });
+    finishRun(runId, "succeeded");
+  } catch {
+    /* telemetry best-effort */
+  }
+  return id;
 }
 
 const CONTENT_FIELDS = ["topic_id", "title", "platform", "stage", "hook", "body", "meta_json", "fact_checked"] as const;

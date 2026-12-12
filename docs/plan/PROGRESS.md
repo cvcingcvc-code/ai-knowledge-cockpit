@@ -15,9 +15,9 @@
 | 阶段 | 标题 | 状态 | 提交 | 完成日期 |
 | --- | --- | --- | --- | --- |
 | 0 | 基线与分支 | 已完成 | `4ac7ff6` | 2026-12-12 |
-| 1 | 事件总线 | 已完成 | 待写入 | 2026-12-12 |
-| 2 | 三条真实管道接入事件流 | 进行中 | | |
-| 3 | `/telemetry` 驾驶舱 | 未开始 | | |
+| 1 | 事件总线 | 已完成 | `a729ac3` | 2026-12-12 |
+| 2 | 三条真实管道接入事件流 | 已完成 | 待写入 | 2026-12-12 |
+| 3 | `/telemetry` 驾驶舱 | 进行中 | | |
 | 4 | 上传台、灵感速记与复核 | 未开始 | | |
 | 5 | 60fps 视频导出 | 未开始 | | |
 | 6 | 可选扩展 | 等待用户指示 | | |
@@ -35,3 +35,12 @@
 - 完成 `src/lib/pipeline/pii.ts`、`src/lib/telemetry/{types,bus,emit}.ts`，实现 `globalThis` 单例事件总线与日志自动 PII 脱敏。
 - 完成 `/api/telemetry/stream`（SSE + `?since=` 断线续传 + 15s 心跳）与 `/api/telemetry/runs`（分页列表 / 回放详情 / `?stats=1` SQL 实时聚合）。
 - 验收全绿：`tsc` ✓ / `test` 117/117 ✓ / `build` ✓ / `data-dev` v2→v3 迁移 ✓。
+
+### 阶段 2：三条真实管道接入事件流（2026-12-12）
+- 完成确定性管道 `src/lib/pipeline/{extract,clean,structure,link,score,runner}.ts` 与 `/api/ingest`（原件 SHA256 封存、查重、噪音清洗、PII 高危拦截、结构化、FTS 关联建议、6 维可解释评分、复核批准/拒绝/补丁导出）。
+- 完成 `src/lib/sources/ai-learning-lab.ts` 与 `/api/sources/sync` 只读同步器；完成灵感管道、RSS/选题/创作事件埋点。
+- 真实同步 `E:\Projects\AI-Learning-Lab-`（`85a489e`）实测：
+  - 第 1 次同步：新增 56 知识点、59 关系、清洗 4 篇教材，0 errors，耗时 513ms；
+  - 第 2 次同步：56/56 全部增量指纹拦截（`nodesDropped=56`），0 errors，耗时 197ms；
+  - `AI-Learning-Lab-` `git status` 为空，零改动。
+- 验收全绿：`tsc` ✓ / `test` 130/130 ✓ / `build` ✓。
