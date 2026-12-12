@@ -3,7 +3,7 @@
  * Migrations are applied in order; PRAGMA user_version tracks progress.
  */
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /**
  * v1 -> v2: FTS tokenizer changed from `unicode61` to `trigram`.
@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS knowledge_nodes (
   confidence TEXT NOT NULL DEFAULT 'unverified', -- unverified | verified | disputed
   verified_note TEXT NOT NULL DEFAULT '',
   source_url TEXT,
+  source_ref TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -362,4 +363,58 @@ CREATE TRIGGER IF NOT EXISTS trg_asset_au AFTER UPDATE ON assets BEGIN
   INSERT INTO fts_assets(fts_assets, rowid, title, body, tags) VALUES ('delete', old.id, old.title, old.body, old.tags);
   INSERT INTO fts_assets(rowid, title, body, tags) VALUES (new.id, new.title, new.body, new.tags);
 END;
+
+-- ---------- 11 实时管道事件总线与入库暂存 (v3) ----------
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,                      -- upload | inspiration | source_sync | feed_fetch | external_import | topic | content
+  trigger TEXT NOT NULL DEFAULT 'manual',  -- manual | schedule | api
+  status TEXT NOT NULL DEFAULT 'running',  -- running | succeeded | failed | partial
+  started_at TEXT NOT NULL DEFAULT (datetime('now')),
+  finished_at TEXT,
+  summary_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_runs_started ON pipeline_runs(started_at DESC);
+
+CREATE TABLE IF NOT EXISTS pipeline_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES pipeline_runs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  ts TEXT NOT NULL,
+  stage TEXT NOT NULL,                     -- INGEST|DEDUP|EXTRACT|CLEAN|PII_GATE|STRUCTURE|LINK|SCORE|STAGE|COMMIT|TOPIC|CONTENT|REVIEW_METRIC|ERROR
+  status TEXT NOT NULL,                    -- start | ok | kept | dropped | blocked | warn | error
+  item_ref TEXT,
+  source TEXT,
+  bytes_in INTEGER,
+  bytes_out INTEGER,
+  duration_ms INTEGER,
+  message TEXT NOT NULL DEFAULT '',
+  data_json TEXT NOT NULL DEFAULT '{}',
+  UNIQUE(run_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_events_run ON pipeline_events(run_id, seq);
+CREATE INDEX IF NOT EXISTS idx_events_stage ON pipeline_events(stage);
+
+CREATE TABLE IF NOT EXISTS ingest_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER REFERENCES pipeline_runs(id) ON DELETE SET NULL,
+  origin TEXT NOT NULL,                    -- upload | source_sync | inspiration | url | feed
+  original_name TEXT,
+  mime TEXT,
+  sha256 TEXT NOT NULL UNIQUE,
+  raw_path TEXT NOT NULL,
+  cleaned_path TEXT,
+  raw_bytes INTEGER NOT NULL,
+  cleaned_bytes INTEGER,
+  pii_findings_json TEXT NOT NULL DEFAULT '[]',
+  structured_json TEXT NOT NULL DEFAULT '{}',
+  suggested_links_json TEXT NOT NULL DEFAULT '[]',
+  score_json TEXT NOT NULL DEFAULT '{}',
+  state TEXT NOT NULL DEFAULT 'staged',    -- staged | approved | rejected | committed | blocked | dropped
+  committed_ref TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ingest_state ON ingest_items(state);
+CREATE INDEX IF NOT EXISTS idx_ingest_run ON ingest_items(run_id);
 `;

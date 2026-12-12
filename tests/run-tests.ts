@@ -310,6 +310,60 @@ async function main() {
   const freshHits = searchFresh("正文");
   ok("FTS rebuilt after import", freshHits.length > 0, JSON.stringify(freshHits.slice(0, 2)));
 
+  // ---------- telemetry & v3 migration ----------
+  console.log("\n[telemetry & v3]");
+  const telemetry = await import("../src/lib/telemetry/emit");
+  const { getTelemetryBus } = await import("../src/lib/telemetry/bus");
+  const pii = await import("../src/lib/pipeline/pii");
+
+  const v3Tables = all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table'").map((t) => t.name);
+  for (const t of ["pipeline_runs", "pipeline_events", "ingest_items"]) {
+    ok(`v3 table ${t} exists`, v3Tables.includes(t));
+  }
+  const knCols = all<{ name: string }>("PRAGMA table_info(knowledge_nodes)").map((c) => c.name);
+  ok("knowledge_nodes has source_ref", knCols.includes("source_ref"));
+
+  const received: number[] = [];
+  const unsub = getTelemetryBus().subscribe((ev) => received.push(ev.id));
+  const runId = telemetry.startRun("upload", "manual");
+  ok("startRun returns id", runId > 0);
+  const e1 = telemetry.emitEvent(runId, {
+    stage: "INGEST",
+    status: "start",
+    itemRef: "ingest:1",
+    source: "upload",
+    bytesIn: 1000,
+    message: "ingest test with sk-1234567890abcdef123456",
+  });
+  const e2 = telemetry.emitEvent(runId, {
+    stage: "CLEAN",
+    status: "ok",
+    itemRef: "ingest:1",
+    source: "upload",
+    bytesIn: 1000,
+    bytesOut: 600,
+    durationMs: 12,
+    message: "clean 1000B -> 600B",
+  });
+  unsub();
+
+  eq("emit seq monotonic", [e1.seq, e2.seq], [1, 2]);
+  ok("bus delivered both events", received.length === 2 && received[0] === e1.id && received[1] === e2.id);
+  ok("emit redacts secret in message", !e1.message.includes("sk-1234567890abcdef123456") && e1.message.includes("[REDACTED:API_KEY]"));
+
+  const summary = telemetry.finishRun(runId);
+  eq("finishRun total_events", summary.total_events, 2);
+  eq("finishRun bytes_saved", summary.bytes_saved, 400);
+  const loaded = telemetry.getRunWithEvents(runId);
+  ok("getRunWithEvents returns run and 2 events", !!loaded && loaded.events.length === 2);
+  const gstats = telemetry.getGlobalStats();
+  ok("getGlobalStats aggregates bytes_saved", gstats.bytes_saved_total >= 400 && gstats.runs_total >= 1);
+
+  const piiHit = pii.scanPii("my key is sk-abcdef1234567890abcdef and phone 13812345678");
+  ok("pii detects high+warn", piiHit.blocked && piiHit.hasHigh && piiHit.hasWarn && piiHit.findings.length === 2);
+  const piiClean = pii.scanPii("gradient descent loss 14.7361");
+  ok("pii clean text passes", !piiClean.blocked && piiClean.findings.length === 0);
+
   console.log("\n=== summary ===");
   console.log(`  passed: ${passed}`);
   console.log(`  failed: ${failed}`);
