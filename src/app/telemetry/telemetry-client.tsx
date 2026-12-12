@@ -46,6 +46,7 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
   const [replayRun, setReplayRun] = useState<PipelineRun | null>(null);
   const [replayEvents, setReplayEvents] = useState<PipelineEvent[]>([]);
   const [frame, setFrame] = useState<number>(isExport ? initialFrameParam : 0);
+  const [renderTick, setRenderTick] = useState<number>(0);
   const [playing, setPlaying] = useState<boolean>(!isExport);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -141,6 +142,7 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
     window.__SET_FRAME__ = (n: number) => {
       window.__FRAME_READY__ = false;
       setFrame(n);
+      setRenderTick((t) => t + 1);
     };
     return () => {
       delete window.__SET_FRAME__;
@@ -190,10 +192,11 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
     if (!isExport) return;
     if (replayRunId && !replayRun) return;
     const id = requestAnimationFrame(() => {
+      window.__COCKPIT_READY__ = true;
       window.__FRAME_READY__ = true;
     });
     return () => cancelAnimationFrame(id);
-  }, [isExport, frame, replayRunId, replayRun, frameState]);
+  }, [isExport, frame, renderTick, replayRunId, replayRun, frameState]);
 
   const handleSyncLab = async () => {
     setSyncing(true);

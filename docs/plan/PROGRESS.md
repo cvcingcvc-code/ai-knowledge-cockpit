@@ -18,8 +18,8 @@
 | 1 | 事件总线 | 已完成 | `a729ac3` | 2026-12-12 |
 | 2 | 三条真实管道接入事件流 | 已完成 | `02e29b2` | 2026-12-12 |
 | 3 | `/telemetry` 驾驶舱 | 已完成 | `8d51910` | 2026-12-12 |
-| 4 | 上传台、灵感速记与复核 | 已完成 | 待写入 | 2026-12-12 |
-| 5 | 60fps 视频导出 | 进行中 | | |
+| 4 | 上传台、灵感速记与复核 | 已完成 | `7eca89d` | 2026-12-12 |
+| 5 | 60fps 视频导出 | 已完成 | 待写入 | 2026-12-12 |
 | 6 | 可选扩展 | 等待用户指示 | | |
 
 ## 阶段记录
@@ -56,3 +56,13 @@
 - 完成全局 `Ctrl+Shift+K` 10 秒灵感速记弹窗 `QuickSparkModal` 并接入 `AppShell`。
 - 完成 `/review` 页面的「待入库复核（人在环中）」工作区：原文 vs 清洗稿双栏对比、PII 类型与行号高亮、6 维评分展示、勾选知识点建边批准入库、`blocked` 项禁用批准、导出教程补丁至 `data/exports/patches/`。
 - 验收全绿：`tsc` ✓ / `test` 132/132 ✓ / `build` ✓。
+
+### 阶段 5：60fps 视频导出（2026-12-12）
+- 完成确定性逐帧视频导出脚本 `scripts/export-video.ts` 与 `npm run export:video`（支持自动复用本机 Chrome/Edge，零 C 盘写入，含同帧 SHA256 像素确定性校验与 `ffprobe` 自动核验）。
+- 修复 `knowledge_relations` 列名（`kind AS relation_type`）、`export=1` 下 `AppShell` 树结构稳定性及 `renderTick` 同帧重绘机制。
+- 对真实 `AI-Learning-Lab-` 同步产生的 `run #1`（173 条真实事件、56 知识点、59 关系）成功导出 15 秒竖屏视频：
+  - 输出路径：`E:\Projects\ai-knowledge-cockpit\data-dev\exports\run-1.mp4`
+  - 像素确定性校验：`frame 120 sha256=7480e4393c96`（两次截图 100% 一致）
+  - `ffprobe` 实测：`1080×1350` · `60/1 fps` · `duration=15.00s` · `4.50 MB`（H.264 High / yuv420p / crf 18）
+  - 抽帧验证图：`docs/screenshots/live-pipeline/telemetry-run-1-mid.png`
+- 验收全绿：`tsc` ✓ / `test` 132/132 ✓ / `build` ✓ / `export:video` ✓。

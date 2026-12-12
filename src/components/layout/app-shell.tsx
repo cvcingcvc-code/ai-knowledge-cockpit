@@ -94,13 +94,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  if (exportFrameless) {
-    return <>{children}</>;
-  }
-
   return (
-    <div className="flex min-h-screen">
+    <div className={exportFrameless ? "min-h-screen" : "flex min-h-screen"}>
       {/* desktop sidebar */}
+      {!exportFrameless && (
       <aside className="hidden w-56 shrink-0 border-r border-ink-200 bg-white lg:flex lg:flex-col dark:border-ink-800 dark:bg-ink-900">
         <BrandBlock />
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
@@ -132,9 +129,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onSpark={() => setSparkOpen(true)}
         />
       </aside>
+      )}
 
       {/* mobile drawer */}
-      {mobileOpen && (
+      {!exportFrameless && mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-ink-950/40" onClick={() => setMobileOpen(false)} />
           <aside className="absolute inset-y-0 left-0 flex w-64 flex-col border-r border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
@@ -177,6 +175,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* mobile top bar */}
+        {!exportFrameless && (
         <header className="sticky top-0 z-30 flex items-center gap-2 border-b border-ink-200 bg-white/90 px-3 py-2 backdrop-blur lg:hidden dark:border-ink-800 dark:bg-ink-900/90">
           <button className="btn-ghost" onClick={() => setMobileOpen(true)} aria-label="打开菜单">
             <Menu size={18} />
@@ -191,9 +190,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </header>
+        )}
 
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
-          <div className="mx-auto w-full max-w-6xl">{children}</div>
+        <main className={exportFrameless ? "m-0 p-0" : "min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7"}>
+          <div className={exportFrameless ? "m-0 p-0" : "mx-auto w-full max-w-6xl"}>{children}</div>
         </main>
       </div>
 

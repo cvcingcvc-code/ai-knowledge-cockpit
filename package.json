@@ -14,7 +14,8 @@
     "test:e2e": "tsx tests/e2e-flow.ts",
     "test:e2e:isolated": "tsx scripts/e2e-isolated.ts",
     "backup": "tsx scripts/backup.ts",
-    "verify:storage": "tsx scripts/verify-storage.ts"
+    "verify:storage": "tsx scripts/verify-storage.ts",
+    "export:video": "tsx scripts/export-video.ts"
   },
   "dependencies": {
     "@xyflow/react": "12.3.6",
@@ -35,6 +36,7 @@
     "@types/react": "19.0.7",
     "@types/react-dom": "19.0.3",
     "autoprefixer": "10.4.20",
+    "playwright": "^1.66.0",
     "postcss": "8.5.34",
     "tailwindcss": "3.4.17",
     "tsx": "^4.23.15",
