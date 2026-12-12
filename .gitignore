@@ -25,3 +25,8 @@ data/backups/*
 .DS_Store
 Thumbs.db
 *.tsbuildinfo
+
+# cockpit dev data & exports
+data-dev/
+data/exports/
+

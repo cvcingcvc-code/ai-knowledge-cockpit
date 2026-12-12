@@ -1,251 +1,92 @@
-# AI Creator Lab
+# AI Knowledge Cockpit
 
-面向「以教代学」内容创作者的本地知识工作台。
+**真实数据流驱动的科幻知识驾驶舱：AI 教程同步、文件清洗、灵感入库、3D 知识图谱实时可视化与 60fps 竖屏视频导出。**
 
-把你的信息采集、知识整理、灵感沉淀、选题判断、内容创作、发布复盘串成一个闭环，让每一次输入都能变成可复用的原创资产。
-
-> 这不是一个 AI 套壳聊天站，也不是一个新闻聚合器。它是一套**你自己拥有的数据**：全部存在本机 SQLite 里，可以整目录拷走到任何一台电脑继续用。
+> 本项目由 [`ai-creator-lab`](https://github.com/cvcingcvc-code/ai-creator-lab)（v1.0.0 封版，47/47 端到端测试通过）携带完整提交历史演进而来。全部数据持久化在本机 SQLite 中，不依赖外部数据库服务、无需 API Key 即可跑通核心清洗与可视化全链路。
 
 ---
 
-## 一、它解决什么问题
+## 一、核心定位与三条铁律（拒绝套壳）
 
-做 AI 科普内容的人通常卡在三个地方：
+市面上很多"炫酷数据大屏"本质是写死随机数的假动画，而很多"AI 知识库"本质是把文档丢给大模型做一次性摘要。**AI Knowledge Cockpit** 用三条铁律彻底杜绝套壳：
 
-1. **信息进来就散了**。今天刷到一篇论文，明天看到一个模型发布，收藏夹越堆越乱，真要用的时候翻不到，也想不起当时为什么收藏。
-2. **学过的东西留不下痕迹**。看懂一个概念，但没记成能复述的形式，下次写选题还得重新理解一遍。
-3. **灵感和成品之间断链**。想到一个好点子，写成了稿子，发出去之后不知道效果如何，也不知道这条内容到底帮到了谁。
-
-这个工作台按「输入 → 理解 → 判断 → 产出 → 复盘」把这三段接上，并且**每一步的原始记录都留存**：原链接、原灵感、原草稿、已发布版本，都不会被后续流程覆盖。
+| 铁律 | 工程约束 | 禁止行为 |
+| :--- | :--- | :--- |
+| **1. 真数据** | 驾驶舱上每一个跳动的数字、每一颗飞行的数据包，都严格对应 SQLite `pipeline_events` 表中的一条真实事件记录 | 禁止 `Math.random()` 伪造粒子、禁止 `setInterval` 自增假计数器、禁止空库播放假演示动画 |
+| **2. 真处理** | 指纹去重（SHA256/SHA1）、噪音清洗、PII 隐私闸门、结构化抽取、FTS 关联建议、6 维可解释评分全部为确定性代码，断网/无 API Key 仍可完整运行 | 禁止把"调一次 LLM 总结"冒充为数据清洗管道 |
+| **3. 真闭环** | 「输入 → 清洗 → 人工复核 → 知识图谱 → 选题创作 → 发布复盘」每一步保留不可覆盖的原始记录，写入正式知识库必须经过人工确认（Human-in-the-loop） | 禁止未经复核自动污染正式知识库、禁止直接改写外部教程源仓库 |
 
 ---
 
-## 二、快速开始
+## 二、全景业务流程
 
-### 环境要求
+完整业务流程、状态机、事件→视觉映射契约与科幻视觉规范详见 **[`docs/FLOW.md`](docs/FLOW.md)**。
 
-- Node.js **18.18+**（开发验证于 22.23.4）
-- Windows / macOS / Linux
-- 无需数据库服务、无需 Docker、无需任何 API Key 即可使用全部基础功能
+```text
+[① 四路真实输入]
+  ├─ AI-Learning-Lab- 教程仓库只读同步（56 知识点 / 实验指标 / 教材 Markdown）
+  ├─ 文件上传台 (/ingest 拖拽或直接拖入驾驶舱：.md / .txt / .html / .json)
+  ├─ 全局灵感速记 (Ctrl+Shift+K：一句话 + 链接，10 秒入库)
+  └─ RSS 情报采集 (14 个公开 AI 源自动抓取)
+          │
+          ▼
+[② 九段式确定性清洗管道 (src/lib/pipeline/runner.ts)]
+  INGEST → DEDUP → EXTRACT → CLEAN → PII_GATE → STRUCTURE → LINK → SCORE → STAGE
+          │  每走一步实时写入 pipeline_events 并通过 SSE 推送
+          ├───────────────────────────────────────────┐
+          ▼                                           ▼
+[③ 人工复核台 (/review)]                     [④ 科幻驾驶舱 (/telemetry)]
+  原文 vs 清洗稿双栏对比 · PII 高亮             浅色实验室飞船驾驶舱风格 (1080×1350 4:5)
+  勾选知识点关联 · 批准入库 / 导出教程补丁        ├─ 3D 球面簇知识拓扑 + 九道同心闸门环 + 飞行数据包
+          │                                   ├─ 2×4 Bento 实时遥测卡片（去重/压缩率/PII/56格矩阵）
+          ▼                                   ├─ zsh 风格实时滚动终端日志 + 相机 HUD
+[⑤ 知识资产与内容产出]                         └─ Live 实时模式 / Replay 确定性回放 / 60fps MP4 导出
+  knowledge_nodes / knowledge_relations
+  → /topics 选题池 → /studio 创作 → 复盘回填
+```
 
-### 安装与启动
+---
 
-```bash
-# 1. 安装依赖
-npm install
+## 三、关键文档导航
 
-# 2. 初始化数据库（建表 + 迁移）
+| 文档 | 说明 |
+| :--- | :--- |
+| **[`GEMINI.md`](GEMINI.md)** | Agent 执行协议（启动必读顺序、阶段验收门、红线、零 C 盘环境变量） |
+| **[`docs/FLOW.md`](docs/FLOW.md)** | **完整业务流程（F1–F8）+ 事件→视觉映射表 + 科幻驾驶舱视觉规范** |
+| **[`docs/plan/LIVE_PIPELINE_PLAN.md`](docs/plan/LIVE_PIPELINE_PLAN.md)** | 分阶段工程实施计划（阶段 0–5 必做 + 阶段 6 可选扩展） |
+| **[`docs/plan/PROGRESS.md`](docs/plan/PROGRESS.md)** | 阶段执行进度与真实测试/构建记录表 |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) / [`DATA_SCHEMA.md`](DATA_SCHEMA.md) | 继承自底座仓库的架构与 v2 数据表说明 |
+| [`PROJECT_STATUS.md`](PROJECT_STATUS.md) | 当前已验证能力与待完成项诚实台账 |
+| [`docs/LEGACY_README_ai-creator-lab.md`](docs/LEGACY_README_ai-creator-lab.md) | 迁移前 `ai-creator-lab` v1.0.0 原始说明归档 |
+
+---
+
+## 四、快速开始（Windows · 零 C 盘缓存）
+
+```powershell
+# 1. 将缓存重定向到非 C 盘（推荐 E 盘）
+$env:npm_config_cache         = "E:\Projects\.cache\npm"
+$env:PLAYWRIGHT_BROWSERS_PATH = "E:\Projects\.cache\ms-playwright"
+$env:TEMP                     = "E:\Projects\.cache\tmp"
+$env:TMP                      = "E:\Projects\.cache\tmp"
+$env:AI_LEARNING_LAB_DIR      = "E:\Projects\AI-Learning-Lab-"
+
+# 2. 安装依赖并初始化数据库
+npm ci
 npm run db:migrate
-
-# 3. 写入初始数据（14 个订阅源、6 个 Agent、3 个供应商、知识骨架）
 npm run db:seed
 
-# 4. 启动
+# 3. 运行测试与本地开发服务
+npm test
 npm run dev
 ```
 
-打开 <http://localhost:3000>。
-
-**Windows 用户**也可以直接双击 `start.bat`，脚本会自动检查 Node 版本、安装依赖、迁移数据库并启动开发服务器。
-
-### 首次使用建议路径
-
-1. 进「**AI 情报中心**」，点「抓取全部」——会从 14 个公开源拉取真实情报（首次约 300 条）
-2. 挑一条感兴趣的，点「转为知识卡片」——它会带着**原始链接和发布时间**进入知识库
-3. 补全这张卡片的 10 个字段（一句话解释、类比、原理、实验……）
-4. 在「**灵感收集箱**」随手记下一个想法，原样保存，不做任何加工
-5. 到「**选题研究中心**」把灵感转成选题，打 8 个维度的分，并写下**评分依据**
-6. 到「**内容创作工作室**」为这个选题写多平台草稿
-7. 满意了「保存至资产库」，然后「标记为已发布」——此时资产被锁，不可再覆盖
-8. 发布后到「**创作复盘**」录入真实数据，看懂了什么内容真的有用
+启动后访问 `http://localhost:3000`（驾驶舱完成后主入口为 `http://localhost:3000/telemetry`）。
 
 ---
 
-## 三、十个功能模块
+## 五、如何让 Gemini 自动按计划开发
 
-| # | 模块 | 核心能力 |
-|---|---|---|
-| 1 | 今日工作台 | 今日资讯 / 推荐学习 / 推荐选题 / 待处理灵感 / 待完成内容 / 历史回顾 / 每日记录 |
-| 2 | AI 情报中心 | 14 个公开 RSS 源真实抓取；保留原始链接+发布时间+采集时间；去重 / 收藏 / 分类 / 搜索 / 一键转知识库 |
-| 3 | AI 知识百科 | 17 个领域；每卡 10 项字段；4 种学习状态；3 级置信度（未核验内容强制标记） |
-| 4 | 知识关系图谱 | React Flow 可视化；关联 / 依赖 / 学习顺序；点击查看、搜索、缩放、筛选、编辑 |
-| 5 | 灵感收集箱 | 7 种灵感类型；**原文永不被 AI 改写**；AI 辅助 8 问分析 |
-| 6 | 选题研究中心 | 8 维度评分（含反向计分）；必须写评分依据；反方观点 / 资料 / 核验 / 案例 |
-| 7 | 内容创作工作室 | 9 种平台形态 / 9 个创作阶段；本地生成科普图绘制指令；钩子设计；事实核验标记 |
-| 8 | 原创内容资产库 | 版本链 + **已发布锁**；标签 / 全文搜索 / 跨平台改编 / 批量导出 |
-| 9 | 创作复盘中心 | 手动录入 7 项指标；日/周/月复盘；确定性洞察（不靠模型） |
-| 10 | 模型与 Agent 管理 | 6 类逻辑 Agent 独立配置；真实调用审计（含 `blocked` 状态）；无 Key 时基础功能照用 |
+在 Antigravity 或 Gemini CLI 中将工作区设为 `E:\Projects\ai-knowledge-cockpit`，发送：
 
----
-
-## 四、几个设计上值得说明的决定
-
-### 没有 API Key 也能正常用
-
-这是硬性要求，也是真实设计。所有增删改查、全文检索、RSS 抓取、科普图指令生成、评分计算、复盘洞察都是**纯本地逻辑**，不需要模型。
-
-AI 只做增强（摘要、分析、草稿）。没配 Key 时，AI 相关按钮会明确显示「**未执行模型调用**」和原因，而不是给一段看起来像模型输出、实际是模板拼的假文本。
-
-### 不会骗你「调用成功了」
-
-`ai_calls` 表的状态有三种，不是为了好看才分的：
-
-- `ok` — 真的调用了，真的成功，tokens 和延迟都是真的
-- `error` — 真的发了请求，但失败了（网络、鉴权、限流）
-- `blocked` — **根本没有发起调用**（无密钥 / 未启用 / 未配置）
-
-把 `blocked` 和 `error` 混在一起，统计里就会出现「有调用但失败了」的假象，掩盖「其实一次都没调用」的真相。
-
-### 已发布的内容改不掉了
-
-资产一旦标记为已发布，`is_locked` 置 1：
-
-- 直接编辑 → 被拒绝，返回「需要创建新版本」
-- 删除 → 被拒绝
-- 要改 → `newVersion()` 创建新行，`parent_id` 指向旧版，`version + 1`
-
-旧版本永久保留在库里。这是数据层约束，不是 UI 提示。
-
-### 灵感原文改不掉
-
-AI 分析结果写在 `ai_analysis_json` 这一**独立列**，与 `raw_text` 物理隔离。AI 没有任何写入 `raw_text` 的代码路径。你三个字写下的模糊念头，三个月后还是那三个字。
-
----
-
-## 五、数据在哪
-
-```
-data/
-├── ai-creator-lab.db     # 全部数据（SQLite，WAL 模式）
-├── files/                # 附件
-└── backups/              # 备份快照
-```
-
-- **全部在本机**，不上传任何云端。
-- **可直接拷走**：整个项目目录复制到另一台电脑，`npm install` 后数据原样可用。已实测验证。
-- **无绝对路径硬编码**：所有路径从 `process.cwd()` 推导。
-
-备份与导出：
-
-```bash
-npm run backup          # 命令行创建完整备份
-```
-
-或在「设置」页点击导出 JSON / 创建备份。备份前会先做 WAL checkpoint，确保不漏最新写入。
-
-更多细节见 [`MIGRATION_GUIDE.md`](./MIGRATION_GUIDE.md) 与 [`DATA_SCHEMA.md`](./DATA_SCHEMA.md)。
-
----
-
-## 六、配模型（可选）
-
-在「设置」页配置，或直接设环境变量：
-
-```bash
-# OpenAI 兼容（DeepSeek、通义、各类中转都走这个）
-set OPENAI_API_KEY=sk-...
-
-# DeepSeek
-set DEEPSEEK_API_KEY=sk-...
-
-# 本地 Ollama（无需密钥，确保 ollama serve 已运行）
-```
-
-支持 6 种后端：OpenAI / DeepSeek / Gemini / Claude / Ollama / 自定义 Base URL。
-
-**密钥只从环境变量读取**，`providers` 表里存的是变量名，不是密钥本体。密钥永不入库、永不进 Git。
-
-6 个 Agent 可各自指定模型、提示词、Token 预算、执行权限：
-
-| Agent | 职责 | 预算 |
-|---|---|---|
-| 情报采集 | 把原始条目压缩成可判断的摘要 | 1200 |
-| 知识整理 | 补全知识卡的 10 项字段 | 2000 |
-| 事实核验 | 检查断言是否有依据 | 1600 |
-| 灵感分析 | 8 个视角追问 | 1400 |
-| 内容创作 | 生成各平台草稿 | 2000 |
-| 内容审查 | 检查风格与合规 | 1200 |
-
-### 环境变量完整清单
-
-全部可选，不设也能跑（AI 功能会记为 `blocked`，其余功能正常）。Windows 用 `set`，macOS/Linux 用 `export`。
-
-| 变量 | 默认值 | 作用 |
-|---|---|---|
-| `AI_LAB_DATA_DIR` | `data` | 数据目录（相对项目根，或填绝对路径） |
-| `AI_LAB_DB_PATH` | `data/ai-creator-lab.db` | 数据库文件位置，优先级高于上一项 |
-| `PORT` | `3000` | 服务端口 |
-| `OPENAI_API_KEY` | — | OpenAI 兼容后端密钥（DeepSeek、通义、各类中转通用） |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 兼容后端的 Base URL |
-| `DEEPSEEK_API_KEY` | — | DeepSeek 专用密钥 |
-| `ANTHROPIC_API_KEY` | — | Claude 密钥 |
-| `GEMINI_API_KEY` | — | Gemini 密钥 |
-| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地 Ollama 地址 |
-
-也可以放一个 `.env.local`（已被 `.gitignore` 忽略，不会误提交）：
-
-```ini
-# .env.local —— 仅本机生效，绝不提交
-OPENAI_API_KEY=sk-your-key-here
-OPENAI_BASE_URL=https://api.deepseek.com/v1
-```
-
-`providers` 表存的是**变量名**（如 `OPENAI_API_KEY`），不是密钥本体。换密钥只需改环境变量，不用动数据库。
-
----
-
-## 七、常用命令
-
-```bash
-npm run dev             # 开发服务器
-npm run build           # 生产构建
-npm run start           # 生产运行
-npm run db:migrate      # 数据库迁移
-npm run db:seed         # 初始数据（幂等）
-npm test                # 103 项单元/集成测试
-npm run test:e2e:isolated  # 47 项端到端验收（独立临时库，不污染真实数据）
-npm run test:e2e        # 同上，但打向已运行的服务（会写入该库）
-npm run verify:storage  # 存储位置与磁盘占用报告
-npm run backup          # 创建备份
-```
-
-> **关于端到端测试**：`test:e2e:isolated` 会另起一个服务（端口 3210）、用 `AI_LAB_DATA_DIR` 指向 `.caches/e2e-data` 的临时库，跑完自动删除。你的真实数据完全不受影响。需要对着真实数据验收时才用 `test:e2e`。
-
----
-
-## 八、文档索引
-
-| 文档 | 内容 |
-|---|---|
-| [`RELEASE.md`](./RELEASE.md) | **v1.0.0 封版声明与最终验收结论** |
-| [`ARCHITECTURE.md`](./ARCHITECTURE.md) | 技术选型、分层、关键架构决策与踩坑记录 |
-| [`DATA_SCHEMA.md`](./DATA_SCHEMA.md) | 全部 42 张表的结构与设计理由 |
-| [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) | 已完成 / 未完成 / 未验证 功能清单 |
-| [`TEST_REPORT.md`](./TEST_REPORT.md) | 测试结果与验收对照 |
-| [`MIGRATION_GUIDE.md`](./MIGRATION_GUIDE.md) | 换机器 / 换盘 / 备份恢复 |
-| [`SECURITY.md`](./SECURITY.md) | 密钥管理、数据安全、注入防护、已知风险 |
-
-运行截图在 [`docs/screenshots/`](./docs/screenshots/)。
-
----
-
-## 九、技术栈
-
-Next.js 15.5.29 · React 19 · TypeScript 5.7.3 · Tailwind CSS 3.4.17 · SQLite (better-sqlite3 11.10.0) · FTS5 trigram · React Flow 12.3.6
-
-依赖审计：`npm audit` **0 漏洞**。
-
----
-
-## 十、当前状态
-
-核心闭环已经可用：抓取 → 知识卡片 → 灵感 → 选题 → 草稿 → 资产 → 发布 → 复盘，每一环都经过真实 HTTP 端到端测试。
-
-未完成项（不做虚假宣称）：
-
-- `jobs` 表已建但后台任务未接线，长任务不能跨刷新恢复
-- 附件上传无完整界面
-- 未做多用户鉴权（定位是本地单用户工具）
-- 相似内容检测未实现
-
-完整清单见 [`PROJECT_STATUS.md`](./PROJECT_STATUS.md)。
+> 请按顺序阅读 `GEMINI.md`、`docs/FLOW.md`、`docs/plan/LIVE_PIPELINE_PLAN.md` 和 `docs/plan/PROGRESS.md`，从阶段 0 开始逐阶段实现并验收。

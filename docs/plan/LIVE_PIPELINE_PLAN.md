@@ -1,6 +1,7 @@
 # Live Pipeline 计划：真实数据流驱动的可视化工作台
 
-> 版本：v1.0（2026-12-12）｜底座仓库：`ai-creator-lab`｜执行者：Gemini（按 `GEMINI.md` 协议执行）
+> 版本：v1.1（2026-12-12）｜仓库：`ai-knowledge-cockpit`（由 `ai-creator-lab` v1.0.0 带历史迁移而来）｜执行者：Gemini（按 `GEMINI.md` 协议执行）
+> **业务流程与视觉规范以 [`docs/FLOW.md`](../FLOW.md) 为准**，本文件负责工程拆解。
 > 一句话目标：把「上传文件 → 清洗 → 入库 → 长出知识图谱 → 产出选题」这条**真实**管道做成可实时观看、可回放、可一键导出 60fps 竖屏视频的驾驶舱。**每一个跳动的数字都必须能追溯到一条真实事件。**
 
 ---
@@ -11,12 +12,13 @@
 
 | 仓库 | 本地路径 | 角色 | 本计划中的权限 |
 | --- | --- | --- | --- |
-| `ai-creator-lab` | `E:\Projects\ai-creator-lab` | 底座：Next.js 15 + React 19 + better-sqlite3 + @xyflow/react + Tailwind 3 | **读写**（所有代码改动都在这里） |
+| `ai-knowledge-cockpit` | `E:\Projects\ai-knowledge-cockpit` | 本仓库：Next.js 15 + React 19 + better-sqlite3 + @xyflow/react + Tailwind 3 | **读写**（所有代码改动都在这里） |
+| `ai-creator-lab` | `E:\Projects\ai-creator-lab` | 迁移来源（v1.0.0 封版） | **不再改动** |
 | `AI-Learning-Lab-` | `E:\Projects\AI-Learning-Lab-` | 教程真相源：`knowledge-graph/KNOWLEDGE_MAP.json`（24 模块 / 56 知识点）、`EXPERIMENT_REGISTRY.json`、`LEARNING_STATE.json`、`experiments/*/results/*.json`、`textbooks/*.md` | **只读**。回写只能生成 patch 文件，由用户自己审核提交 |
 | `AI-Creator-Intelligence` | （暂未克隆，网络失败） | Python 情报管道：采集 / 验真 / SHA1 去重 / 6 维评分 / 审核 | 阶段 6 可选接入，只读 |
 | `AI-Illustrated-Book` | （私有，暂未克隆） | 出版级教材 + `verify.py` | 阶段 6 可选接入，只读 |
 
-### 0.2 `ai-creator-lab` 已有能力（不要重复造）
+### 0.2 继承自 `ai-creator-lab` 的已有能力（不要重复造）
 
 - 数据库：`src/db/schema.ts`，`SCHEMA_VERSION = 2`，已有表 `feed_sources / feed_items / knowledge_nodes / knowledge_relations / inspirations / topics / topic_knowledge / topic_inspirations / contents / assets / metrics / reviews / providers / agents / ai_calls / jobs / settings`，以及 trigram FTS5。
 - 迁移机制：`src/db/index.ts` 用 `PRAGMA user_version` 逐步迁移。
@@ -124,10 +126,11 @@ CREATE TABLE IF NOT EXISTS ingest_items (
 
 ### 阶段 0：基线与分支（约 0.5 小时）
 
-- [ ] 0.1 新建分支 `feat/live-pipeline`。
+- [ ] 0.1 从 `main` 新建分支 `feat/live-pipeline`。
+- [ ] 0.1b 品牌更名：`src/app/layout.tsx` 标题改为 `AI Knowledge Cockpit`，`app-shell.tsx` 中的显示名同步修改；不改动任何业务逻辑。
 - [ ] 0.2 按 `GEMINI.md` 设置 E 盘缓存环境变量后执行 `npm ci`。
 - [ ] 0.3 跑基线：`npx tsc --noEmit`、`npm test`、`npm run build`，把结果（通过数、耗时）写进 `PROGRESS.md` 的"基线"一节。
-- [ ] 0.4 用 `AI_LAB_DATA_DIR=E:\Projects\ai-creator-lab\data-dev` 跑 `npm run db:migrate && npm run db:seed`，确认开发库与正式库隔离。
+- [ ] 0.4 用 `AI_LAB_DATA_DIR=E:\Projects\ai-knowledge-cockpit\data-dev` 跑 `npm run db:migrate && npm run db:seed`，确认开发库与正式库隔离。
 
 **验收门**：基线三项命令结果已记录；如基线本身失败，**停止并报告**，不得在失败基线上继续开发。
 
@@ -170,13 +173,14 @@ CREATE TABLE IF NOT EXISTS ingest_items (
   - 教程仓库数据视为"已审核源"，可直接 `COMMIT`，但同样全程 emit 事件。
   - **绝不写入 `AI-Learning-Lab-` 目录**。
 - [ ] 2.11 **RSS 采集（已有）**：在 `src/lib/feeds/service.ts` 抓取流程中埋点（每个源 `INGEST`，hash 重复 `DEDUP:dropped`，入库 `COMMIT`）。只加埋点，不改逻辑。
+- [ ] 2.11b **选题与创作（已有）**：在 `topic/service.ts`、`content/service.ts` 的创建与状态变更处写事件（`stage=TOPIC / CONTENT`），对应 `FLOW.md` F6。只加埋点，不改逻辑。
 - [ ] 2.12 测试：每条管道至少 1 个端到端用例（隔离数据目录）；PII 规则单测（正例 + 反例）；重复上传同一文件第二次必须 `dropped`。
 
 **验收门**：三项命令全绿；实际同步一次 `E:\Projects\AI-Learning-Lab-`，在 `PROGRESS.md` 记录真实数字（节点数、关系数、拦截数、耗时）；上传一个含假密钥的测试文件确认被 `blocked` 且日志里没有密钥原文。
 
 ### 阶段 3：`/telemetry` 驾驶舱（约 1.5 天）
 
-视觉规范（参考 X 上 @Synapse366 那条视频的风格，但内容全部换成你的真实数据）：
+视觉规范：**严格按 `docs/FLOW.md` 第 4 节（事件→视觉映射）和第 5 节（设计令牌、画布网格、3D 空间结构、动效时长）实现**。表外不允许出现任何"自己动"的元素。概要如下：
 
 - 浅暖灰白底（例：`#F4F3EF`）、白色圆角卡片、极细描边、等宽字体（`JetBrains Mono` 或系统 `ui-monospace`）、低饱和弥散光晕区分模块（红/粉/紫/靛/蓝/深蓝/绿）。
 - 固定设计画布 **1080×1350（4:5）**，按容器等比缩放；同时适配普通桌面宽屏布局。
@@ -198,7 +202,7 @@ CREATE TABLE IF NOT EXISTS ingest_items (
   6. `06 EXPERIMENTS` 实验 `VERIFIED/UNTESTED` 数 + 最近一次实验关键指标（如 EXP-01 损失 6355.05 → 14.7361）
   7. `07 GRAPH` 迷你子图 + nodes/edges 实时计数
   8. `08 LOOP` 按时间的 kept / dropped 累计折线
-- [ ] 3.4 **底部终端**：`zsh · ~/ai-creator-lab` 风格，逐行滚动 `pipeline_events.message`（绿色 kept、红色 blocked、灰色 dropped）；右侧全局面板（运行编号、阶段进度、事件/秒）。
+- [ ] 3.4 **底部终端**：`zsh · ~/ai-knowledge-cockpit` 风格，逐行滚动 `pipeline_events.message`（绿色 kept、红色 blocked、灰色 dropped）；右侧全局面板（运行编号、阶段进度、事件/秒）。
 - [ ] 3.5 **Live 模式**：订阅 SSE；断线自动重连并用 `since` 补齐。
 - [ ] 3.6 **Replay 模式**：`/telemetry?replay=<runId>&speed=<n>`，从 `/api/telemetry/runs?id=` 拉取事件，按原始时间戳压缩到目标时长（默认 15 秒）播放。
 - [ ] 3.7 **确定性渲染（为视频导出准备，关键）**：所有动画写成 `renderFrame(state(frame))` 的纯函数，`state(frame)` 只依赖"事件列表 + 帧号 + 固定随机种子（seeded PRNG）"。URL 带 `&frame=<n>&export=1` 时停止自走时钟，只渲染第 n 帧，并在 `window.__FRAME_READY__ = true` 时通知导出脚本。
@@ -278,7 +282,7 @@ PROJECT_STATUS.md                        阶段 4、5 结束后如实更新
 
 ## 5. 完成定义（Definition of Done）
 
-1. 阶段 0–5 全部验收门通过，`PROGRESS.md` 中每个阶段都有真实命令输出摘要。
+1. 阶段 0–5 全部验收门通过，`PROGRESS.md` 中每个阶段都有真实命令输出摘要；`docs/FLOW.md` 第 8 节反套壳清单逐条打勾。
 2. 用真实的 `AI-Learning-Lab-` 同步 + 至少 3 个真实上传文件 + 至少 5 条灵感跑出数据，`/telemetry` 实时与回放都正常。
 3. 导出的 MP4 每个数字都能在数据库对应 run 中查到。
 4. 原有 47 条测试 + 新增测试全部通过，`npm run build` 通过。

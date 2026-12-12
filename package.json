@@ -1,8 +1,8 @@
 {
-  "name": "ai-creator-lab",
-  "version": "0.1.0",
+  "name": "ai-knowledge-cockpit",
+  "version": "0.2.0-dev",
   "private": true,
-  "description": "AI Creator Lab - personal AI knowledge, learning and content creation workbench",
+  "description": "AI Knowledge Cockpit - real data pipeline driven sci-fi knowledge cockpit for AI tutorials, uploads and inspirations",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

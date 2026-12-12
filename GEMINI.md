@@ -1,10 +1,16 @@
 # GEMINI.md — 本仓库的 Gemini 执行协议
 
-> Gemini（Gemini CLI / Antigravity 中的 Gemini 模型）在本仓库工作时，**每次会话开始必须先完整读完本文件**，再读 `docs/plan/LIVE_PIPELINE_PLAN.md` 和 `docs/plan/PROGRESS.md`。
+> Gemini（Gemini CLI / Antigravity 中的 Gemini 模型）在本仓库工作时，**每次会话开始必须按顺序读完**：
+> 1. 本文件 `GEMINI.md`（规则）
+> 2. `docs/FLOW.md`（业务流程、事件→视觉映射、科幻驾驶舱视觉规范）
+> 3. `docs/plan/LIVE_PIPELINE_PLAN.md`（工程拆解与验收门）
+> 4. `docs/plan/PROGRESS.md`（当前进度）
 
 ## 1. 当前任务
 
-执行 `docs/plan/LIVE_PIPELINE_PLAN.md`：把本仓库升级为「真实数据流驱动的可视化工作台」（上传清洗管道 + 灵感提交 + 教程仓库同步 + `/telemetry` 驾驶舱 + 60fps 视频导出）。
+仓库：`cvcingcvc-code/ai-knowledge-cockpit`（本地 `E:\Projects\ai-knowledge-cockpit`），由 `ai-creator-lab` v1.0.0 带完整历史迁移而来。
+
+执行 `docs/plan/LIVE_PIPELINE_PLAN.md`：把本仓库升级为「真实数据流驱动的科幻知识驾驶舱」（上传清洗管道 + 灵感提交 + 教程仓库同步 + `/telemetry` 驾驶舱 + 60fps 视频导出）。
 
 ## 2. 执行规则
 
@@ -34,7 +40,8 @@
 - **不套壳**：没有 AI API Key 时，除"AI 摘要/分析"外的整条管道必须完整可用。
 - **只读其它仓库**：`E:\Projects\AI-Learning-Lab-` 只读，回写只生成 patch 文件到 `data/exports/patches/`。
 - **不泄露敏感信息**：日志、事件 `message`、视频画面不得出现密钥、手机号、身份证号原文。
-- **不推送**：所有提交留在本地分支 `feat/live-pipeline`。
+- **不推送**：所有开发提交留在本地分支 `feat/live-pipeline`，`main` 只由用户决定何时合并与推送。
+- **视觉服从数据**：驾驶舱里每个动效都必须对应 `docs/FLOW.md` 第 4 节表中的一种事件。
 
 ## 4. 环境（Windows + PowerShell 5.1，零 C 盘）
 
@@ -45,7 +52,7 @@ $env:npm_config_cache        = "E:\Projects\.cache\npm"
 $env:PLAYWRIGHT_BROWSERS_PATH = "E:\Projects\.cache\ms-playwright"
 $env:TEMP                    = "E:\Projects\.cache\tmp"
 $env:TMP                     = "E:\Projects\.cache\tmp"
-$env:AI_LAB_DATA_DIR         = "E:\Projects\ai-creator-lab\data-dev"   # 开发库，与正式 data/ 隔离
+$env:AI_LAB_DATA_DIR         = "E:\Projects\ai-knowledge-cockpit\data-dev"   # 开发库，与正式 data/ 隔离
 $env:AI_LEARNING_LAB_DIR     = "E:\Projects\AI-Learning-Lab-"
 New-Item -ItemType Directory -Force -Path $env:npm_config_cache,$env:PLAYWRIGHT_BROWSERS_PATH,$env:TEMP | Out-Null
 ```
