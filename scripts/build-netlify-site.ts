@@ -9,6 +9,8 @@ import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { all } from "@/db";
 import { getAiLearningLabMeta } from "@/lib/sources/ai-learning-lab";
+import { listXPosts } from "@/lib/collectors/x-collector";
+import { listAbsorbedKbs } from "@/lib/absorber/kb-absorber";
 import { getGlobalStats, getRunWithEvents, listRuns } from "@/lib/telemetry/emit";
 
 async function main() {
@@ -31,6 +33,8 @@ async function main() {
     `SELECT from_id, to_id, kind AS relation_type FROM knowledge_relations LIMIT 2000`
   );
   const labMeta = getAiLearningLabMeta();
+  const xPosts = listXPosts({ limit: 30 });
+  const absorbedKbs = listAbsorbedKbs(20);
 
   // Copy real 60fps video if present
   const videoSrc = path.join(
@@ -51,6 +55,8 @@ async function main() {
     nodes,
     edges,
     labMeta,
+    xPosts,
+    absorbedKbs,
     hasVideo,
   };
   fs.writeFileSync(path.join(outDir, "snapshot.json"), JSON.stringify(snapshot), "utf8");

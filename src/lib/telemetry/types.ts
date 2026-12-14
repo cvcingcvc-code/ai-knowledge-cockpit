@@ -4,6 +4,8 @@ export type PipelineRunKind =
   | "source_sync"
   | "feed_fetch"
   | "external_import"
+  | "x_collect"
+  | "kb_absorb"
   | "topic"
   | "content";
 

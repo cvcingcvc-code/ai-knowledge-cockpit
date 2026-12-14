@@ -15,6 +15,10 @@ import {
   Search,
   Sparkles,
   RotateCcw,
+  Radio,
+  GitBranch,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { computeFrameState } from "@/lib/telemetry/deterministic";
 import type { PipelineEvent, PipelineRun, TelemetryGlobalStats } from "@/lib/telemetry/types";
@@ -24,7 +28,8 @@ import { scanPii, redactText } from "@/lib/pipeline/pii";
 import { structureContent } from "@/lib/pipeline/structure";
 import { scoreContent } from "@/lib/pipeline/score";
 import { safeJsonParse } from "@/lib/safe-json";
-import { TopologyCanvas, type TopologyEdge } from "@/components/telemetry/topology-canvas";
+import { analyzePostStyle, type StyleDna } from "@/lib/collectors/style-analyzer";
+import { TopologyCanvas, type CockpitTheme, type TopologyEdge, type TopologyNode } from "@/components/telemetry/topology-canvas";
 import { BentoCards } from "@/components/telemetry/bento-cards";
 import { TerminalPanel } from "@/components/telemetry/terminal-panel";
 import {
@@ -34,6 +39,12 @@ import {
   type ClientStagedItem,
   type FullNode,
 } from "./browser-pipeline";
+import {
+  ExternalKbAbsorberTab,
+  XStyleRadarTab,
+  type BrowserAbsorbedKb,
+  type BrowserXPost,
+} from "./studio-tabs";
 
 interface SnapshotData {
   exportedAt: string;
@@ -42,6 +53,15 @@ interface SnapshotData {
   nodes: FullNode[];
   edges: TopologyEdge[];
   labMeta: AiLearningLabMeta;
+  xPosts?: Array<{
+    id: number;
+    author_handle: string;
+    url: string;
+    text: string;
+    style_dna_json: string;
+    relevance_score: number;
+    created_at: string;
+  }>;
   hasVideo: boolean;
 }
 
@@ -101,13 +121,17 @@ function ResponsiveCockpitFrame({ children }: { children: React.ReactNode }) {
 function App() {
   const [snap, setSnap] = useState<SnapshotData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"cockpit" | "ingest" | "review" | "knowledge">("cockpit");
+  const [tab, setTab] = useState<"cockpit" | "xradar" | "absorber" | "ingest" | "review" | "knowledge">("cockpit");
+  const [cockpitTheme, setCockpitTheme] = useState<CockpitTheme>("dark");
+  const [inspectedNode, setInspectedNode] = useState<FullNode | null>(null);
 
   const [extraNodes, setExtraNodes] = useState<FullNode[]>([]);
   const [extraEdges, setExtraEdges] = useState<TopologyEdge[]>([]);
   const [extraRuns, setExtraRuns] = useState<Array<{ run: PipelineRun; events: PipelineEvent[] }>>([]);
   const [stagedItems, setStagedItems] = useState<ClientStagedItem[]>([]);
   const [inspirations, setInspirations] = useState<ClientInspiration[]>([]);
+  const [extraXPosts, setExtraXPosts] = useState<BrowserXPost[]>([]);
+  const [absorbedKbs, setAbsorbedKbs] = useState<BrowserAbsorbedKb[]>([]);
 
   const [selectedRunId, setSelectedRunId] = useState<number>(1);
   const [frame, setFrame] = useState<number>(0);
@@ -146,18 +170,20 @@ function App() {
       setExtraRuns(saved.extraRuns as Array<{ run: PipelineRun; events: PipelineEvent[] }>);
     if (Array.isArray(saved.stagedItems)) setStagedItems(saved.stagedItems as ClientStagedItem[]);
     if (Array.isArray(saved.inspirations)) setInspirations(saved.inspirations as ClientInspiration[]);
+    if (Array.isArray(saved.extraXPosts)) setExtraXPosts(saved.extraXPosts as BrowserXPost[]);
+    if (Array.isArray(saved.absorbedKbs)) setAbsorbedKbs(saved.absorbedKbs as BrowserAbsorbedKb[]);
   }, []);
 
   useEffect(() => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ extraNodes, extraEdges, extraRuns, stagedItems, inspirations })
+        JSON.stringify({ extraNodes, extraEdges, extraRuns, stagedItems, inspirations, extraXPosts, absorbedKbs })
       );
     } catch {
       /* ignore quota errors */
     }
-  }, [extraNodes, extraEdges, extraRuns, stagedItems, inspirations]);
+  }, [extraNodes, extraEdges, extraRuns, stagedItems, inspirations, extraXPosts, absorbedKbs]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -188,6 +214,18 @@ function App() {
   const allNodes = useMemo(() => [...(snap?.nodes ?? []), ...extraNodes], [snap, extraNodes]);
   const allEdges = useMemo(() => [...(snap?.edges ?? []), ...extraEdges], [snap, extraEdges]);
   const allRuns = useMemo(() => [...extraRuns, ...(snap?.runs ?? [])], [snap, extraRuns]);
+  const allXPosts = useMemo<BrowserXPost[]>(() => {
+    const base = (snap?.xPosts ?? []).map((p) => ({
+      id: p.id,
+      authorHandle: p.author_handle,
+      url: p.url,
+      text: p.text,
+      styleDna: safeJsonParse<StyleDna>(p.style_dna_json, analyzePostStyle(p.text)),
+      relevanceScore: p.relevance_score,
+      createdAt: p.created_at,
+    }));
+    return [...extraXPosts, ...base];
+  }, [snap, extraXPosts]);
 
   const activeRunEntry = useMemo(
     () => allRuns.find((r) => r.run.id === selectedRunId) ?? allRuns[0] ?? null,
@@ -439,12 +477,95 @@ function App() {
     setToast(`已拒绝条目 #${id}`);
   };
 
+  const handleAddXPost = (author: string, url: string, text: string) => {
+    const dna = analyzePostStyle(text);
+    const runId = Math.max(100, ...allRuns.map((r) => r.run.id)) + 1;
+    const now = new Date().toISOString();
+    const id = Math.max(0, ...allXPosts.map((x) => x.id)) + 1;
+    const newPost: BrowserXPost = {
+      id,
+      authorHandle: author.replace(/^@/, "") || "x_creator",
+      url,
+      text,
+      styleDna: dna,
+      relevanceScore: dna.viralScore,
+      createdAt: now,
+    };
+    setExtraXPosts((prev) => [newPost, ...prev]);
+    setExtraRuns((prev) => [
+      {
+        run: { id: runId, kind: "x_collect", trigger: "manual", status: "succeeded", started_at: now, finished_at: now, summary_json: "{}" },
+        events: [
+          { id: runId * 1000 + 1, run_id: runId, seq: 1, ts: now, stage: "INGEST", status: "start", item_ref: `x:${id}`, source: `x:@${newPost.authorHandle}`, bytes_in: text.length, bytes_out: null, duration_ms: 1, message: `ingest X @${newPost.authorHandle}`, data_json: "{}" },
+          { id: runId * 1000 + 2, run_id: runId, seq: 2, ts: now, stage: "STRUCTURE", status: "ok", item_ref: `x:${id}`, source: `x:@${newPost.authorHandle}`, bytes_in: null, bytes_out: null, duration_ms: 2, message: `Style DNA: ${dna.archetypeLabel} (${dna.viralScore}pts)`, data_json: "{}" },
+          { id: runId * 1000 + 3, run_id: runId, seq: 3, ts: now, stage: "COMMIT", status: "ok", item_ref: `x:${id}`, source: `x:@${newPost.authorHandle}`, bytes_in: null, bytes_out: null, duration_ms: 1, message: `COMMIT x_post:${id} (@${newPost.authorHandle})`, data_json: "{}" },
+        ],
+      },
+      ...prev,
+    ]);
+    setSelectedRunId(runId);
+    setFrame(0);
+    setToast(`已采集 @${newPost.authorHandle} 帖子 · Style DNA: ${dna.archetypeLabel} (${dna.viralScore}/100)`);
+  };
+
+  const handleAbsorbedKb = (kb: BrowserAbsorbedKb) => {
+    setAbsorbedKbs((prev) => [kb, ...prev]);
+    const runId = Math.max(100, ...allRuns.map((r) => r.run.id)) + 1;
+    const now = new Date().toISOString();
+    const evs: PipelineEvent[] = kb.report.docs.map((d, idx) => ({
+      id: runId * 1000 + idx + 1,
+      run_id: runId,
+      seq: idx + 1,
+      ts: now,
+      stage: d.classification === "BLOCKED" ? "PII_GATE" : d.classification === "OVERLAP" ? "DEDUP" : "COMMIT",
+      status: d.classification === "BLOCKED" ? "blocked" : d.classification === "OVERLAP" ? "dropped" : "kept",
+      item_ref: d.path,
+      source: `kb:${kb.name}`,
+      bytes_in: d.bytesIn,
+      bytes_out: d.bytesOut,
+      duration_ms: 2,
+      message: `${d.classification} ${d.title}`,
+      data_json: "{}",
+    }));
+    setExtraRuns((prev) => [
+      {
+        run: { id: runId, kind: "kb_absorb", trigger: "manual", status: "succeeded", started_at: now, finished_at: now, summary_json: "{}" },
+        events: evs,
+      },
+      ...prev,
+    ]);
+    setSelectedRunId(runId);
+    setFrame(0);
+  };
+
+  const handleCommitAbsorbedInsight = (title: string, summary: string, domain: string, sourceUri: string) => {
+    const newNodeId = Math.max(1000, ...allNodes.map((n) => n.id)) + 1;
+    const newNode: FullNode = {
+      id: newNodeId,
+      slug: `kb-${newNodeId}`,
+      title,
+      domain,
+      level: 2,
+      status: "learning",
+      confidence: "verified",
+      one_liner: summary,
+      principle: summary,
+      experiment: "",
+      source_ref: sourceUri,
+    };
+    setExtraNodes((prev) => [...prev, newNode]);
+    setToast(`已将外部增量「${title}」吸收进 3D 知识图谱！`);
+    setTab("cockpit");
+  };
+
   const resetLocalOverlay = () => {
     setExtraNodes([]);
     setExtraEdges([]);
     setExtraRuns([]);
     setStagedItems([]);
     setInspirations([]);
+    setExtraXPosts([]);
+    setAbsorbedKbs([]);
     localStorage.removeItem(STORAGE_KEY);
     if (snap?.runs[0]) setSelectedRunId(snap.runs[0].run.id);
     setToast("已重置浏览器端临时体验记录，恢复至真实数据库基线快照");
@@ -502,14 +623,16 @@ function App() {
 
           <nav className="flex flex-wrap items-center gap-1 text-xs">
             {[
-              { id: "cockpit", label: "实时驾驶舱", icon: Activity },
+              { id: "cockpit", label: "科幻驾驶舱", icon: Activity },
+              { id: "xradar", label: `X 风格雷达 (${allXPosts.length})`, icon: Radio },
+              { id: "absorber", label: "知识库吸收", icon: GitBranch },
               { id: "ingest", label: "文件清洗台", icon: Upload },
               {
                 id: "review",
                 label: `复核台${pendingReview.length ? ` (${pendingReview.length})` : ""}`,
                 icon: CheckCircle2,
               },
-              { id: "knowledge", label: `知识百科 (${allNodes.length})`, icon: BookOpen },
+              { id: "knowledge", label: `百科 (${allNodes.length})`, icon: BookOpen },
             ].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -587,6 +710,17 @@ function App() {
                   {playing ? "暂停" : "播放"}
                 </button>
                 <button
+                  onClick={() => setCockpitTheme((t) => (t === "dark" ? "light" : "dark"))}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                    cockpitTheme === "dark"
+                      ? "bg-[#0F172A] text-[#38BDF8]"
+                      : "border border-[#E4E2DC] bg-white text-[#16161D]"
+                  }`}
+                >
+                  {cockpitTheme === "dark" ? <Sun size={12} /> : <Moon size={12} />}
+                  {cockpitTheme === "dark" ? "切至 LAB 浅色" : "切至深空全息"}
+                </button>
+                <button
                   onClick={() =>
                     runBrowserUploadPipeline([
                       {
@@ -616,7 +750,7 @@ function App() {
                 </button>
               </div>
               <div className="flex items-center gap-2 text-[11px] text-[#6B6B76]">
-                <span>悬停节点查看详情 · 拖拽 .md/.txt 到拓扑图实时清洗</span>
+                <span>拖拽旋转 3D 星图 · 滚轮缩放 · 点击节点看详情</span>
                 {extraRuns.length > 0 && (
                   <button
                     onClick={resetLocalOverlay}
@@ -631,19 +765,36 @@ function App() {
 
             <ResponsiveCockpitFrame>
               <div
-                className="flex flex-col justify-between rounded-2xl border border-[#E4E2DC] bg-[#F3F2EE] p-3.5 shadow-sm"
+                className={`flex flex-col justify-between rounded-2xl border p-3.5 shadow-lg ${
+                  cockpitTheme === "dark"
+                    ? "border-[#1E293B] bg-[#060913] text-[#F8FAFC]"
+                    : "border-[#E4E2DC] bg-[#F3F2EE] text-[#16161D]"
+                }`}
                 style={{ width: 1080, height: 1350, boxSizing: "border-box" }}
               >
-                <div className="flex h-[58px] items-center justify-between rounded-[14px] border border-[#E4E2DC] bg-white px-4">
+                <div
+                  className={`flex h-[58px] items-center justify-between rounded-[14px] border px-4 ${
+                    cockpitTheme === "dark"
+                      ? "border-[#1E293B] bg-[#0F172A]/95 text-[#F8FAFC]"
+                      : "border-[#E4E2DC] bg-white text-[#16161D]"
+                  }`}
+                >
                   <div className="flex items-center gap-3">
-                    <span className="grid h-7 w-7 place-items-center rounded-lg bg-[#16161D] text-xs font-bold text-white">
+                    <span
+                      className={`grid h-7 w-7 place-items-center rounded-lg text-xs font-bold ${
+                        cockpitTheme === "dark" ? "bg-[#38BDF8] text-[#060913]" : "bg-[#16161D] text-white"
+                      }`}
+                    >
                       ✦
                     </span>
                     <div>
                       <div className="text-[13px] font-bold tracking-tight" style={mono}>
                         AI KNOWLEDGE COCKPIT · LIVE PIPELINE
                       </div>
-                      <div className="text-[9.5px] text-[#6B6B76]" style={mono}>
+                      <div
+                        className={`text-[9.5px] ${cockpitTheme === "dark" ? "text-[#94A3B8]" : "text-[#6B6B76]"}`}
+                        style={mono}
+                      >
                         {activeRunEntry
                           ? `REPLAY · run #${activeRunEntry.run.id} · ${activeRunEntry.run.started_at.slice(0, 10)} · ${activeRunEntry.run.kind}`
                           : "REAL SNAPSHOT TELEMETRY"}
@@ -651,17 +802,29 @@ function App() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2.5 text-[10px]" style={mono}>
-                    <span className="rounded-full border border-[#E4E2DC] bg-[#F3F2EE] px-2.5 py-1">
+                    <span
+                      className={`rounded-full border px-2.5 py-1 ${
+                        cockpitTheme === "dark" ? "border-[#1E293B] bg-[#1E293B]/60" : "border-[#E4E2DC] bg-[#F3F2EE]"
+                      }`}
+                    >
                       {mergedStats.knowledge_nodes} NODES
                     </span>
-                    <span className="rounded-full border border-[#E4E2DC] bg-[#F3F2EE] px-2.5 py-1">
+                    <span
+                      className={`rounded-full border px-2.5 py-1 ${
+                        cockpitTheme === "dark" ? "border-[#1E293B] bg-[#1E293B]/60" : "border-[#E4E2DC] bg-[#F3F2EE]"
+                      }`}
+                    >
                       {mergedStats.knowledge_relations} EDGES
                     </span>
-                    <span className="rounded-full border border-[#E4E2DC] bg-[#F3F2EE] px-2.5 py-1">
+                    <span
+                      className={`rounded-full border px-2.5 py-1 ${
+                        cockpitTheme === "dark" ? "border-[#1E293B] bg-[#1E293B]/60" : "border-[#E4E2DC] bg-[#F3F2EE]"
+                      }`}
+                    >
                       {mergedStats.runs_total} RUNS
                     </span>
-                    <span className="flex items-center gap-1.5 rounded-full bg-[#1F9D6B]/15 px-3 py-1 font-semibold text-[#1F9D6B]">
-                      <span className="h-2 w-2 rounded-full bg-[#1F9D6B]" />
+                    <span className="flex items-center gap-1.5 rounded-full bg-[#1F9D6B]/15 px-3 py-1 font-semibold text-[#34D399]">
+                      <span className="h-2 w-2 rounded-full bg-[#34D399]" />
                       LIVE
                     </span>
                   </div>
@@ -675,7 +838,13 @@ function App() {
                     width={1052}
                     height={595}
                     isEmpty={false}
+                    theme={cockpitTheme}
+                    interactive={true}
                     onFileDrop={handleBrowserFiles}
+                    onNodeClick={(n: TopologyNode) => {
+                      const full = allNodes.find((x) => x.id === n.id) ?? null;
+                      setInspectedNode(full);
+                    }}
                   />
                 </div>
 
@@ -684,6 +853,7 @@ function App() {
                   globalStats={mergedStats}
                   labMeta={snap.labMeta}
                   isReplay={true}
+                  theme={cockpitTheme}
                 />
 
                 <div className="mt-2.5">
@@ -693,11 +863,25 @@ function App() {
                     activeRun={activeRunEntry?.run ?? null}
                     isReplay={true}
                     watermark="@kiYuanly"
+                    theme={cockpitTheme}
                   />
                 </div>
               </div>
             </ResponsiveCockpitFrame>
           </div>
+        )}
+
+        {tab === "xradar" && (
+          <XStyleRadarTab posts={allXPosts} nodes={allNodes} onAddPost={handleAddXPost} />
+        )}
+
+        {tab === "absorber" && (
+          <ExternalKbAbsorberTab
+            kbs={absorbedKbs}
+            nodes={allNodes}
+            onAbsorbed={handleAbsorbedKb}
+            onCommitInsight={handleCommitAbsorbedInsight}
+          />
         )}
 
         {tab === "ingest" && (
@@ -1031,6 +1215,38 @@ function App() {
                 提交并发射火花
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {inspectedNode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060913]/65 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xl rounded-2xl border border-[#E4E2DC] bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-[#F3F2EE] pb-2.5">
+              <div>
+                <div className="font-mono text-[10px] uppercase text-[#6B6B76]">
+                  {inspectedNode.domain} · {inspectedNode.slug} · {inspectedNode.confidence}
+                </div>
+                <div className="text-base font-bold text-[#16161D]">{inspectedNode.title}</div>
+              </div>
+              <button onClick={() => setInspectedNode(null)} className="rounded p-1 hover:bg-[#F3F2EE]">
+                <X size={16} />
+              </button>
+            </div>
+            <p className="mt-3 text-xs leading-5 text-[#16161D]">{inspectedNode.one_liner}</p>
+            {inspectedNode.experiment && (
+              <div className="mt-3 rounded-xl bg-[#1F9D6B]/10 p-3 font-mono text-[11px] text-[#1F9D6B]">
+                {inspectedNode.experiment}
+              </div>
+            )}
+            {inspectedNode.principle && (
+              <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded-xl bg-[#F3F2EE] p-3 text-[11px] leading-5 text-[#16161D]">
+                {inspectedNode.principle.slice(0, 2000)}
+              </pre>
+            )}
+            {inspectedNode.source_ref && (
+              <div className="mt-2 font-mono text-[10px] text-[#6B6B76]">溯源：{inspectedNode.source_ref}</div>
+            )}
           </div>
         </div>
       )}

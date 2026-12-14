@@ -7,6 +7,8 @@ import {
   LayoutDashboard,
   Activity,
   Upload,
+  Radio,
+  GitBranch,
   Radar,
   BookOpen,
   Network,
@@ -29,6 +31,8 @@ import { QuickSparkModal } from "./quick-spark";
 const NAV = [
   { href: "/", label: "今日工作台", icon: LayoutDashboard },
   { href: "/telemetry", label: "实时驾驶舱", icon: Activity },
+  { href: "/x-radar", label: "X 风格雷达", icon: Radio },
+  { href: "/absorber", label: "知识库吸收", icon: GitBranch },
   { href: "/ingest", label: "文件接入台", icon: Upload },
   { href: "/feed", label: "AI 情报", icon: Radar },
   { href: "/knowledge", label: "知识百科", icon: BookOpen },

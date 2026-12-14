@@ -9,13 +9,23 @@ export function TerminalPanel({
   activeRun,
   isReplay,
   watermark,
+  theme = "light",
 }: {
   frameState: ComputedFrameState;
   globalStats: TelemetryGlobalStats;
   activeRun: PipelineRun | null;
   isReplay: boolean;
   watermark: string;
+  theme?: "light" | "dark";
 }) {
+  const isDark = theme === "dark";
+  const panelCls = isDark
+    ? "border-[#1E293B] bg-[#0F172A]/95 text-[#F8FAFC]"
+    : "border-[#E4E2DC] bg-white text-[#16161D]";
+  const divCls = isDark ? "border-[#1E293B]" : "border-[#E4E2DC]";
+  const subCls = isDark ? "text-[#94A3B8]" : "text-[#6B6B76]";
+  const strongCls = isDark ? "text-[#F8FAFC]" : "text-[#16161D]";
+  const chipCls = isDark ? "bg-[#1E293B] text-[#94A3B8]" : "bg-[#F3F2EE] text-[#6B6B76]";
   const mono = {
     fontFamily: '"JetBrains Mono", "Cascadia Mono", ui-monospace, monospace',
     fontVariantNumeric: "tabular-nums" as const,
@@ -24,15 +34,15 @@ export function TerminalPanel({
   return (
     <div className="grid grid-cols-12 gap-2.5">
       {/* Left: zsh real-time log terminal */}
-      <div className="col-span-8 flex flex-col rounded-[14px] border border-[#E4E2DC] bg-white p-3 shadow-[0_1px_0_rgba(0,0,0,0.03)]">
-        <div className="mb-1.5 flex items-center justify-between border-b border-[#E4E2DC] pb-1.5 text-[10px]" style={mono}>
+      <div className={`col-span-8 flex flex-col rounded-[14px] border p-3 shadow-[0_1px_0_rgba(0,0,0,0.03)] ${panelCls}`}>
+        <div className={`mb-1.5 flex items-center justify-between border-b pb-1.5 text-[10px] ${divCls}`} style={mono}>
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-[#16161D]">zsh · ~/ai-knowledge-cockpit</span>
-            <span className="rounded bg-[#F3F2EE] px-1.5 py-0.5 text-[9px] text-[#6B6B76]">
+            <span className={`font-semibold ${strongCls}`}>zsh · ~/ai-knowledge-cockpit</span>
+            <span className={`rounded px-1.5 py-0.5 text-[9px] ${chipCls}`}>
               pipeline_events
             </span>
           </div>
-          <span className="text-[9px] text-[#6B6B76]">
+          <span className={`text-[9px] ${subCls}`}>
             {frameState.visibleEvents.length} events shown
           </span>
         </div>
@@ -40,20 +50,22 @@ export function TerminalPanel({
         <div className="flex-1 space-y-1 overflow-hidden text-[10px] leading-4" style={mono}>
           {frameState.recentLogs.length === 0 ? (
             <div className="py-6 text-center text-[#A5A5AE]">
-              等待真实管道事件（上传文件 / 同步教程仓库 / 速记灵感）...
+              等待真实管道事件（上传文件 / 同步教程仓库 / X 采集 / 知识库吸收）...
             </div>
           ) : (
             frameState.recentLogs.map((ev) => {
               const color =
                 ev.status === "blocked" || ev.status === "error" || ev.stage === "ERROR"
-                  ? "text-[#D2463C]"
+                  ? "text-[#F87171]"
                   : ev.status === "warn"
-                  ? "text-[#C98A12]"
+                  ? "text-[#F59E0B]"
                   : ev.status === "dropped"
                   ? "text-[#9A9AA3]"
                   : ev.status === "kept" || ev.stage === "COMMIT"
-                  ? "text-[#1F9D6B]"
-                  : "text-[#16161D]";
+                  ? isDark
+                    ? "text-[#34D399]"
+                    : "text-[#1F9D6B]"
+                  : strongCls;
               const badge =
                 ev.status === "blocked"
                   ? "✗ BLOCKED"
@@ -66,11 +78,11 @@ export function TerminalPanel({
                   : ev.stage;
               return (
                 <div key={`${ev.run_id}-${ev.seq}`} className="flex items-center gap-2 truncate">
-                  <span className="shrink-0 text-[#A5A5AE]">#{String(ev.seq).padStart(3, "0")}</span>
+                  <span className="shrink-0 text-[#64748B]">#{String(ev.seq).padStart(3, "0")}</span>
                   <span className={`w-20 shrink-0 font-semibold ${color}`}>{badge}</span>
-                  <span className="truncate text-[#16161D]">{ev.message}</span>
+                  <span className={`truncate ${strongCls}`}>{ev.message}</span>
                   {typeof ev.duration_ms === "number" && (
-                    <span className="ml-auto shrink-0 text-[#A5A5AE]">{ev.duration_ms}ms</span>
+                    <span className="ml-auto shrink-0 text-[#64748B]">{ev.duration_ms}ms</span>
                   )}
                 </div>
               );
@@ -80,48 +92,50 @@ export function TerminalPanel({
       </div>
 
       {/* Right: telemetry summary & watermark */}
-      <div className="col-span-4 flex flex-col justify-between rounded-[14px] border border-[#E4E2DC] bg-white p-3 shadow-[0_1px_0_rgba(0,0,0,0.03)]">
+      <div className={`col-span-4 flex flex-col justify-between rounded-[14px] border p-3 shadow-[0_1px_0_rgba(0,0,0,0.03)] ${panelCls}`}>
         <div>
-          <div className="mb-1.5 flex items-center justify-between border-b border-[#E4E2DC] pb-1.5 text-[10px]" style={mono}>
-            <span className="font-semibold text-[#16161D]">COCKPIT TELEMETRY</span>
-            <span className="text-[9px] text-[#6B6B76]">{isReplay ? "REPLAY" : "LIVE"}</span>
+          <div className={`mb-1.5 flex items-center justify-between border-b pb-1.5 text-[10px] ${divCls}`} style={mono}>
+            <span className={`font-semibold ${strongCls}`}>COCKPIT TELEMETRY</span>
+            <span className={`text-[9px] ${subCls}`}>{isReplay ? "REPLAY" : "LIVE"}</span>
           </div>
           <div className="space-y-1 text-[10px]" style={mono}>
             <div className="flex justify-between">
-              <span className="text-[#6B6B76]">run</span>
-              <span className="font-semibold text-[#16161D]">
+              <span className={subCls}>run</span>
+              <span className={`font-semibold ${strongCls}`}>
                 {activeRun ? `#${activeRun.id} (${activeRun.kind})` : "—"}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#6B6B76]">events / s</span>
-              <span className="font-semibold text-[#16161D]">{frameState.eventsPerSec}</span>
+              <span className={subCls}>events / s</span>
+              <span className={`font-semibold ${strongCls}`}>{frameState.eventsPerSec}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#6B6B76]">verified</span>
-              <span className="font-semibold text-[#1F9D6B]">
+              <span className={subCls}>verified</span>
+              <span className="font-semibold text-[#34D399]">
                 {globalStats.knowledge_verified} / {globalStats.knowledge_nodes}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#6B6B76]">staged</span>
-              <span className="font-semibold text-[#3E8EE6]">{globalStats.staged_pending}</span>
+              <span className={subCls}>staged</span>
+              <span className="font-semibold text-[#38BDF8]">{globalStats.staged_pending}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#6B6B76]">total events</span>
-              <span className="font-semibold text-[#16161D]">{globalStats.events_total}</span>
+              <span className={subCls}>total events</span>
+              <span className={`font-semibold ${strongCls}`}>{globalStats.events_total}</span>
             </div>
           </div>
         </div>
 
         <div className="mt-2 flex items-center justify-between pt-1">
-          <span className="text-[9px] text-[#A5A5AE]" style={mono}>
+          <span className={`text-[9px] ${subCls}`} style={mono}>
             {isReplay && activeRun
               ? `REPLAY · #${activeRun.id} · ${activeRun.started_at.slice(0, 10)}`
               : "REAL SQLITE EVENTS"}
           </span>
           <span
-            className="rounded-full border border-[#E4E2DC] bg-[#F3F2EE] px-2.5 py-0.5 text-[10px] font-semibold text-[#16161D]"
+            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+              isDark ? "border-[#38BDF8]/30 bg-[#1E293B] text-[#F8FAFC]" : "border-[#E4E2DC] bg-[#F3F2EE] text-[#16161D]"
+            }`}
             style={mono}
           >
             {watermark}

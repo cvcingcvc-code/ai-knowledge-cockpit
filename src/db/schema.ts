@@ -3,7 +3,7 @@
  * Migrations are applied in order; PRAGMA user_version tracks progress.
  */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /**
  * v1 -> v2: FTS tokenizer changed from `unicode61` to `trigram`.
@@ -417,4 +417,52 @@ CREATE TABLE IF NOT EXISTS ingest_items (
 );
 CREATE INDEX IF NOT EXISTS idx_ingest_state ON ingest_items(state);
 CREATE INDEX IF NOT EXISTS idx_ingest_run ON ingest_items(run_id);
+
+-- ---------- 12 X 帖子采集、Style DNA 与外部知识库吸收 (v4) ----------
+CREATE TABLE IF NOT EXISTS x_watch_sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  handle TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL DEFAULT '',
+  feed_url TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'ai',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_synced_at TEXT,
+  last_status TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS x_posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tweet_id TEXT NOT NULL UNIQUE,
+  author_handle TEXT NOT NULL DEFAULT '',
+  author_name TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  extracted_urls_json TEXT NOT NULL DEFAULT '[]',
+  style_dna_json TEXT NOT NULL DEFAULT '{}',
+  tags TEXT NOT NULL DEFAULT '',
+  relevance_score INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'collected', -- collected | starred | archived
+  collected_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_x_posts_author ON x_posts(author_handle);
+CREATE INDEX IF NOT EXISTS idx_x_posts_score ON x_posts(relevance_score DESC);
+
+CREATE TABLE IF NOT EXISTS absorbed_kbs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER REFERENCES pipeline_runs(id) ON DELETE SET NULL,
+  source_type TEXT NOT NULL,                -- github_repo | folder_upload | local_archive
+  source_uri TEXT NOT NULL,
+  name TEXT NOT NULL,
+  total_docs INTEGER NOT NULL DEFAULT 0,
+  new_insights_count INTEGER NOT NULL DEFAULT 0,
+  overlap_count INTEGER NOT NULL DEFAULT 0,
+  blocked_count INTEGER NOT NULL DEFAULT 0,
+  diff_summary_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'analyzed',  -- analyzed | absorbed | archived
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_absorbed_kbs_created ON absorbed_kbs(created_at DESC);
 `;

@@ -597,6 +597,80 @@ async function main() {
   ok("browser pipeline links to matching node", bpRes.newStaged[0].links.length >= 1);
   ok("browser pipeline redacts secret from all events", bpRes.events.every((e) => !e.message.includes(secretKey)));
 
+  // ---------- x collector & style dna (v4) ----------
+  console.log("\n[x collector & style dna]");
+  const styleMod = await import("../src/lib/collectors/style-analyzer");
+  const xMod = await import("../src/lib/collectors/x-collector");
+
+  const sampleXText = [
+    "Gemini 用了一年，直到装上这 7 个开源工具，我才知道它之前一直在胡说八道。",
+    "核心一句话：让 AI 学会自己检查自己。",
+    "1/7 · autoresearch (Karpathy) https://github.com/karpathy/autoresearch",
+    "2/7 · agent-skills (Addy Osmani) https://github.com/addyosmani/agent-skills",
+    "3/7 · demolab (Google) https://github.com/google-gemini/demolab",
+    "你准备先装哪个？",
+  ].join("\n");
+
+  const dna = styleMod.analyzePostStyle(sampleXText);
+  eq("style dna identifies contrarian hook", dna.archetype, "contrarian_reveal");
+  ok("style dna counts numbered list & github repos", dna.rhythm.hasNumberedList && dna.evidence.githubRepoCount === 3 && dna.viralScore >= 75);
+
+  const parsedUrl = xMod.parseXPostUrl("https://x.com/0xzouzou/status/2130497472447615205");
+  eq("parseXPostUrl extracts handle & tweetId", [parsedUrl?.handle, parsedUrl?.tweetId], ["0xzouzou", "2130497472447615205"]);
+  eq("parseXPostUrl rejects invalid url", xMod.parseXPostUrl("https://example.com/foo"), null);
+
+  const watch = xMod.addXWatchSource({ handle: "@0xzouzou", label: "走走" });
+  eq("addXWatchSource strips @ and saves", watch.handle, "0xzouzou");
+  ok("listXWatchSources includes saved watch", xMod.listXWatchSources().some((w) => w.handle === "0xzouzou"));
+
+  const xIng1 = xMod.ingestXPostRecord({
+    tweetId: "2130497472447615205",
+    authorHandle: "0xzouzou",
+    text: sampleXText,
+  });
+  ok("ingestXPostRecord saves post & style dna", xIng1.ok && !xIng1.duplicate && !!xIng1.post);
+  const xIngDup = xMod.ingestXPostRecord({
+    tweetId: "2130497472447615205",
+    authorHandle: "0xzouzou",
+    text: sampleXText,
+  });
+  ok("ingestXPostRecord deduplicates same tweet_id", xIngDup.ok && xIngDup.duplicate === true);
+  const xIngPii = xMod.ingestXPostRecord({
+    authorHandle: "leak_user",
+    text: `secret leak ${secretKey}`,
+  });
+  ok("ingestXPostRecord blocks high-risk PII", !xIngPii.ok && xIngPii.blocked === true);
+
+  const remixRes = xMod.createRemixContentFromStyle({
+    xPostId: xIng1.post!.id,
+    topicTitle: "AI 知识驾驶舱实战",
+    knowledgeNodeIds: [k1],
+    platform: "x_thread",
+  });
+  ok("createRemixContentFromStyle creates content draft", remixRes.contentId > 0 && remixRes.draft.body.includes("AI 知识驾驶舱实战"));
+
+  // ---------- external kb absorber (v4) ----------
+  console.log("\n[external kb absorber]");
+  const kbDiff = await import("../src/lib/absorber/kb-diff");
+  const kbAbsorber = await import("../src/lib/absorber/kb-absorber");
+
+  const ghParsed = kbDiff.parseGithubRepoUrl("https://github.com/addyosmani/agent-skills");
+  eq("parseGithubRepoUrl parses owner/repo", [ghParsed?.owner, ghParsed?.repo], ["addyosmani", "agent-skills"]);
+  eq("parseGithubRepoUrl blocks non-github url", kbDiff.parseGithubRepoUrl("http://127.0.0.1/internal"), null);
+
+  const absRes = kbAbsorber.absorbExternalDocs({
+    sourceType: "folder_upload",
+    sourceUri: "folder://external-ai-notes",
+    name: "external-ai-notes",
+    docs: [
+      { path: "new-mcp.md", content: "# MCP 协议与工具沙盒\n\n详细拆解 Model Context Protocol 工具注册与安全隔离边界，实测延迟 12.5ms。\n" },
+      { path: "overlap-a.md", content: "# 测试知识点 A\n\n一句话解释 A，原理 A 内容。\n" },
+      { path: "secret.md", content: `# 私密配置\nTOKEN=${secretKey}\n` },
+    ],
+  });
+  eq("absorbExternalDocs classifies new/overlap/blocked", [absRes.report.newInsightsCount, absRes.report.overlapCount, absRes.report.blockedCount], [1, 1, 1]);
+  ok("absorbExternalDocs stages new insight & persists kb row", absRes.stagedCount === 1 && kbAbsorber.listAbsorbedKbs(10).some((x) => x.id === absRes.kbId));
+
   console.log("\n=== summary ===");
   console.log(`  passed: ${passed}`);
   console.log(`  failed: ${failed}`);
