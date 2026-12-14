@@ -48,6 +48,7 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
   const [frame, setFrame] = useState<number>(isExport ? initialFrameParam : 0);
   const [renderTick, setRenderTick] = useState<number>(0);
   const [playing, setPlaying] = useState<boolean>(!isExport);
+  const [cockpitTheme, setCockpitTheme] = useState<"light" | "dark">("light");
   const [syncing, setSyncing] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
   const lastEventIdRef = useRef<number>(
@@ -234,10 +235,14 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
     fontVariantNumeric: "tabular-nums" as const,
   };
 
+  const isDark = cockpitTheme === "dark";
+
   // Fixed 1080x1350 cockpit board (scaled cleanly in normal view, exact 1080x1350 in export mode)
   const board = (
     <div
-      className="flex flex-col justify-between bg-[#F3F2EE] p-3.5 text-[#16161D]"
+      className={`flex flex-col justify-between p-3.5 ${
+        isDark ? "bg-[#060913] text-[#F8FAFC]" : "bg-[#F3F2EE] text-[#16161D]"
+      }`}
       style={{
         width: 1080,
         height: 1350,
@@ -245,7 +250,11 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
       }}
     >
       {/* Top telemetry header */}
-      <div className="flex h-[58px] items-center justify-between rounded-[14px] border border-[#E4E2DC] bg-white px-4 shadow-[0_1px_0_rgba(0,0,0,0.03)]">
+      <div
+        className={`flex h-[58px] items-center justify-between rounded-[14px] border px-4 shadow-[0_1px_0_rgba(0,0,0,0.03)] ${
+          isDark ? "border-[#1E293B] bg-[#0F172A]/95" : "border-[#E4E2DC] bg-white"
+        }`}
+      >
         <div className="flex items-center gap-3">
           <span className="grid h-7 w-7 place-items-center rounded-lg bg-[#16161D] text-xs font-bold text-white">
             ✦
@@ -301,6 +310,8 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
           width={1052}
           height={595}
           isEmpty={isEmpty}
+          theme={cockpitTheme}
+          interactive={!isExport}
           onFileDrop={isExport ? undefined : handleFileDrop}
         />
 
@@ -348,6 +359,7 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
         globalStats={snapshot.stats}
         labMeta={snapshot.labMeta}
         isReplay={isReplay}
+        theme={cockpitTheme}
       />
 
       {/* Bottom Terminal + Telemetry Summary */}
@@ -358,6 +370,7 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
           activeRun={activeRun}
           isReplay={isReplay}
           watermark={watermark}
+          theme={cockpitTheme}
         />
       </div>
     </div>
@@ -410,6 +423,12 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
           >
             {playing ? <Pause size={13} /> : <Play size={13} />}
             {playing ? "暂停" : "播放"}
+          </button>
+          <button
+            onClick={() => setCockpitTheme((t) => (t === "light" ? "dark" : "light"))}
+            className="inline-flex items-center gap-1 rounded-lg border border-ink-200 px-2.5 py-1.5 text-xs font-medium hover:bg-ink-50 dark:border-ink-700"
+          >
+            {isDark ? "☀️ LAB LIGHT" : "🌌 DEEP ORBIT"}
           </button>
         </div>
 
