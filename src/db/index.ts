@@ -22,6 +22,12 @@ export function getDb(): Database.Database {
   } else if (current < SCHEMA_VERSION) {
     // step-by-step migrations, then (re)apply idempotent schema for new tables
     if (current < 2) db.exec(MIGRATION_V2_SQL);
+    if (current < 3) {
+      const cols = db.prepare("PRAGMA table_info(knowledge_nodes)").all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === "source_ref")) {
+        db.exec("ALTER TABLE knowledge_nodes ADD COLUMN source_ref TEXT");
+      }
+    }
     db.exec(SCHEMA_SQL);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     rebuildFts(db);

@@ -1,4 +1,5 @@
 import { all, one, run } from "@/db";
+import { emitEvent, finishRun, startRun } from "@/lib/telemetry/emit";
 import { dedupeHash } from "@/lib/utils";
 import { parseFeed } from "./parser";
 
@@ -27,9 +28,19 @@ export interface FetchOutcome {
 const UA =
   "Mozilla/5.0 (compatible; AI-Creator-Lab/0.1; personal research reader)";
 
-export async function fetchSource(source: FeedSource, limitPerSource = 30): Promise<FetchOutcome> {
+export async function fetchSource(source: FeedSource, limitPerSource = 30, runId?: number): Promise<FetchOutcome> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25_000);
+  const srcLabel = `feed:${source.id}`;
+  if (runId) {
+    emitEvent(runId, {
+      stage: "INGEST",
+      status: "start",
+      itemRef: srcLabel,
+      source: srcLabel,
+      message: `fetch RSS ${source.name}`,
+    });
+  }
   try {
     const res = await fetch(source.url, {
       headers: { "User-Agent": UA, Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" },
@@ -66,8 +77,29 @@ export async function fetchSource(source: FeedSource, limitPerSource = 30): Prom
         item.publishedAt,
         hash,
       ]);
-      if (info.changes > 0) inserted++;
-      else skipped++;
+      if (info.changes > 0) {
+        inserted++;
+        if (runId) {
+          emitEvent(runId, {
+            stage: "COMMIT",
+            status: "ok",
+            itemRef: `feed_item:${info.lastInsertRowid}`,
+            source: srcLabel,
+            message: `COMMIT ${item.title.slice(0, 60)}`,
+          });
+        }
+      } else {
+        skipped++;
+        if (runId) {
+          emitEvent(runId, {
+            stage: "DEDUP",
+            status: "dropped",
+            itemRef: srcLabel,
+            source: srcLabel,
+            message: `DROPPED duplicate ${item.title.slice(0, 50)}`,
+          });
+        }
+      }
     }
 
     run("UPDATE feed_sources SET last_fetched_at=datetime('now'), last_status='ok', last_error=NULL WHERE id=?", [source.id]);
@@ -85,14 +117,18 @@ export async function fetchAllSources(opts: { onlyEnabled?: boolean; limitPerSou
   const sources = all<FeedSource>(
     `SELECT * FROM feed_sources ${opts.onlyEnabled === false ? "" : "WHERE enabled = 1"} ORDER BY id`
   );
+  const runId = startRun("feed_fetch", "manual");
   const results: FetchOutcome[] = [];
   for (const s of sources) {
-    results.push(await fetchSource(s, opts.limitPerSource ?? 30));
+    results.push(await fetchSource(s, opts.limitPerSource ?? 30, runId));
   }
+  const failed = results.filter((r) => !r.ok).length;
+  finishRun(runId, failed > 0 ? (failed === results.length ? "failed" : "partial") : "succeeded");
   return {
+    runId,
     results,
     inserted: results.reduce((a, r) => a + r.inserted, 0),
-    failed: results.filter((r) => !r.ok).length,
+    failed,
   };
 }
 

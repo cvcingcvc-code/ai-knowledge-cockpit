@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
+  Activity,
+  Upload,
   Radar,
   BookOpen,
   Network,
@@ -22,9 +24,12 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { GlobalSearch } from "./global-search";
+import { QuickSparkModal } from "./quick-spark";
 
 const NAV = [
   { href: "/", label: "今日工作台", icon: LayoutDashboard },
+  { href: "/telemetry", label: "实时驾驶舱", icon: Activity },
+  { href: "/ingest", label: "文件接入台", icon: Upload },
   { href: "/feed", label: "AI 情报", icon: Radar },
   { href: "/knowledge", label: "知识百科", icon: BookOpen },
   { href: "/graph", label: "知识图谱", icon: Network },
@@ -32,7 +37,7 @@ const NAV = [
   { href: "/topics", label: "选题研究", icon: Target },
   { href: "/studio", label: "创作工作室", icon: PenLine },
   { href: "/assets", label: "资产库", icon: Archive },
-  { href: "/review", label: "数据复盘", icon: BarChart3 },
+  { href: "/review", label: "复核与复盘", icon: BarChart3 },
   { href: "/settings", label: "系统设置", icon: Settings },
 ];
 
@@ -58,7 +63,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [sparkOpen, setSparkOpen] = useState(false);
+  const [exportFrameless, setExportFrameless] = useState(false);
   const { dark, toggle } = useTheme();
+
+  useEffect(() => {
+    if (pathname === "/telemetry" && typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      setExportFrameless(sp.get("export") === "1");
+    } else {
+      setExportFrameless(false);
+    }
+  }, [pathname]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -66,7 +82,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && e.shiftKey) {
+        e.preventDefault();
+        setSparkOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey) {
         e.preventDefault();
         setSearchOpen(true);
       }
@@ -76,8 +95,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <div className="flex min-h-screen">
+    <div className={exportFrameless ? "min-h-screen" : "flex min-h-screen"}>
       {/* desktop sidebar */}
+      {!exportFrameless && (
       <aside className="hidden w-56 shrink-0 border-r border-ink-200 bg-white lg:flex lg:flex-col dark:border-ink-800 dark:bg-ink-900">
         <BrandBlock />
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
@@ -102,11 +122,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-        <SidebarFooter dark={dark} onToggleTheme={toggle} onSearch={() => setSearchOpen(true)} />
+        <SidebarFooter
+          dark={dark}
+          onToggleTheme={toggle}
+          onSearch={() => setSearchOpen(true)}
+          onSpark={() => setSparkOpen(true)}
+        />
       </aside>
+      )}
 
       {/* mobile drawer */}
-      {mobileOpen && (
+      {!exportFrameless && mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-ink-950/40" onClick={() => setMobileOpen(false)} />
           <aside className="absolute inset-y-0 left-0 flex w-64 flex-col border-r border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
@@ -137,13 +163,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 );
               })}
             </nav>
-            <SidebarFooter dark={dark} onToggleTheme={toggle} onSearch={() => setSearchOpen(true)} />
+            <SidebarFooter
+          dark={dark}
+          onToggleTheme={toggle}
+          onSearch={() => setSearchOpen(true)}
+          onSpark={() => setSparkOpen(true)}
+        />
           </aside>
         </div>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* mobile top bar */}
+        {!exportFrameless && (
         <header className="sticky top-0 z-30 flex items-center gap-2 border-b border-ink-200 bg-white/90 px-3 py-2 backdrop-blur lg:hidden dark:border-ink-800 dark:bg-ink-900/90">
           <button className="btn-ghost" onClick={() => setMobileOpen(true)} aria-label="打开菜单">
             <Menu size={18} />
@@ -158,13 +190,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </header>
+        )}
 
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
-          <div className="mx-auto w-full max-w-6xl">{children}</div>
+        <main className={exportFrameless ? "m-0 p-0" : "min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8 lg:py-7"}>
+          <div className={exportFrameless ? "m-0 p-0" : "mx-auto w-full max-w-6xl"}>{children}</div>
         </main>
       </div>
 
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <QuickSparkModal open={sparkOpen} onClose={() => setSparkOpen(false)} />
     </div>
   );
 }
@@ -176,9 +210,9 @@ function Brand({ compact = false }: { compact?: boolean }) {
         AI
       </span>
       <span className="flex flex-col leading-tight">
-        <span className="text-[13px] font-semibold text-ink-900 dark:text-ink-50">Creator Lab</span>
+        <span className="text-[13px] font-semibold text-ink-900 dark:text-ink-50">Knowledge Cockpit</span>
         {!compact && (
-          <span className="text-[10px] text-ink-400">知识与创作工作台</span>
+          <span className="text-[10px] text-ink-400">真实数据知识驾驶舱</span>
         )}
       </span>
     </Link>
@@ -197,13 +231,22 @@ function SidebarFooter({
   dark,
   onToggleTheme,
   onSearch,
+  onSpark,
 }: {
   dark: boolean;
   onToggleTheme: () => void;
   onSearch: () => void;
+  onSpark: () => void;
 }) {
   return (
     <div className="border-t border-ink-100 px-2 py-2 dark:border-ink-800">
+      <button className="btn-ghost w-full justify-start" onClick={onSpark}>
+        <Lightbulb size={15} />
+        速记灵感
+        <kbd className="ml-auto rounded border border-ink-200 px-1 text-[10px] text-ink-400 dark:border-ink-700">
+          ⇧^K
+        </kbd>
+      </button>
       <button className="btn-ghost w-full justify-start" onClick={onSearch}>
         <Search size={15} />
         搜索

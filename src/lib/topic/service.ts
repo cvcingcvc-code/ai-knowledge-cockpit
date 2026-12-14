@@ -1,4 +1,5 @@
 import { all, one, run } from "@/db";
+import { emitEvent, finishRun, startRun } from "@/lib/telemetry/emit";
 import { TOPIC_STATUS, SCORE_DIMENSIONS, computeTopicScore } from "./constants";
 
 export { TOPIC_STATUS, SCORE_DIMENSIONS, computeTopicScore };
@@ -80,7 +81,21 @@ export function createTopic(input: Partial<Topic> & { title: string }) {
       input.status ?? "researching",
     ]
   );
-  return Number(info.lastInsertRowid);
+  const id = Number(info.lastInsertRowid);
+  try {
+    const runId = startRun("topic", "api");
+    emitEvent(runId, {
+      stage: "TOPIC",
+      status: "ok",
+      itemRef: `topic:${id}`,
+      source: "topics",
+      message: `topic #${id} created (${input.title.trim().slice(0, 40)})`,
+    });
+    finishRun(runId, "succeeded");
+  } catch {
+    /* telemetry best-effort */
+  }
+  return id;
 }
 
 const TOPIC_FIELDS = [

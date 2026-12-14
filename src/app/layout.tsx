@@ -4,10 +4,10 @@ import { AppShell } from "@/components/layout/app-shell";
 
 export const metadata: Metadata = {
   title: {
-    default: "AI Creator Lab",
-    template: "%s · AI Creator Lab",
+    default: "AI Knowledge Cockpit",
+    template: "%s · AI Knowledge Cockpit",
   },
-  description: "个人 AI 知识管理、学习、灵感输入与内容创作工作台",
+  description: "真实数据流驱动的 AI 知识驾驶舱：教程同步、文件清洗、灵感入库与 3D 知识图谱实时可视化",
 };
 
 export const viewport: Viewport = {

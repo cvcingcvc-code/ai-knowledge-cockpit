@@ -2,6 +2,8 @@ import {
   listMetrics, metricSummary, metricsByAsset, metricsByPlatform,
   publishedAssets, reviewInsights, listReviews,
 } from "@/lib/metrics/service";
+import { listIngestItems } from "@/lib/pipeline/runner";
+import { StagedInbox } from "@/components/review/staged-inbox";
 import { PageHeader, StatCard } from "@/components/ui/primitives";
 import { ReviewClient } from "./review-client";
 
@@ -15,13 +17,18 @@ export default function ReviewPage() {
   const metrics = listMetrics();
   const insights = reviewInsights();
   const reviews = listReviews();
+  const stagedItems = listIngestItems("all", 100).filter(
+    (x) => x.state === "staged" || x.state === "blocked"
+  );
 
   return (
     <div>
       <PageHeader
-        title="创作复盘中心"
-        description="手动录入发布数据（或未来接入授权接口）。这里只统计你真实录入的数字，不做任何推算。"
+        title="复核与创作复盘中心"
+        description="左侧/上方完成上传文件的清洗人工复核；下方录入真实发布数据并复盘。"
       />
+
+      <StagedInbox initialItems={stagedItems} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatCard label="总曝光" value={fmt(summary.impressions)} sub={`${summary.count ?? 0} 条记录`} />

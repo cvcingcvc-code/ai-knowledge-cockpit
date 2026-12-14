@@ -29,4 +29,6 @@ Thumbs.db
 # cockpit dev data & exports
 data-dev/
 data/exports/
+.netlify/
+netlify-dist/
 

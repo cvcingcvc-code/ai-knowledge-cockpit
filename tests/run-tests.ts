@@ -310,6 +310,293 @@ async function main() {
   const freshHits = searchFresh("正文");
   ok("FTS rebuilt after import", freshHits.length > 0, JSON.stringify(freshHits.slice(0, 2)));
 
+  // ---------- telemetry & v3 migration ----------
+  console.log("\n[telemetry & v3]");
+  const telemetry = await import("../src/lib/telemetry/emit");
+  const { getTelemetryBus } = await import("../src/lib/telemetry/bus");
+  const pii = await import("../src/lib/pipeline/pii");
+
+  const v3Tables = all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table'").map((t) => t.name);
+  for (const t of ["pipeline_runs", "pipeline_events", "ingest_items"]) {
+    ok(`v3 table ${t} exists`, v3Tables.includes(t));
+  }
+  const knCols = all<{ name: string }>("PRAGMA table_info(knowledge_nodes)").map((c) => c.name);
+  ok("knowledge_nodes has source_ref", knCols.includes("source_ref"));
+
+  const received: number[] = [];
+  const unsub = getTelemetryBus().subscribe((ev) => received.push(ev.id));
+  const runId = telemetry.startRun("upload", "manual");
+  ok("startRun returns id", runId > 0);
+  const e1 = telemetry.emitEvent(runId, {
+    stage: "INGEST",
+    status: "start",
+    itemRef: "ingest:1",
+    source: "upload",
+    bytesIn: 1000,
+    message: "ingest test with sk-1234567890abcdef123456",
+  });
+  const e2 = telemetry.emitEvent(runId, {
+    stage: "CLEAN",
+    status: "ok",
+    itemRef: "ingest:1",
+    source: "upload",
+    bytesIn: 1000,
+    bytesOut: 600,
+    durationMs: 12,
+    message: "clean 1000B -> 600B",
+  });
+  unsub();
+
+  eq("emit seq monotonic", [e1.seq, e2.seq], [1, 2]);
+  ok("bus delivered both events", received.length === 2 && received[0] === e1.id && received[1] === e2.id);
+  ok("emit redacts secret in message", !e1.message.includes("sk-1234567890abcdef123456") && e1.message.includes("[REDACTED:API_KEY]"));
+
+  const summary = telemetry.finishRun(runId);
+  eq("finishRun total_events", summary.total_events, 2);
+  eq("finishRun bytes_saved", summary.bytes_saved, 400);
+  const loaded = telemetry.getRunWithEvents(runId);
+  ok("getRunWithEvents returns run and 2 events", !!loaded && loaded.events.length === 2);
+  const gstats = telemetry.getGlobalStats();
+  ok("getGlobalStats aggregates bytes_saved", gstats.bytes_saved_total >= 400 && gstats.runs_total >= 1);
+
+  const piiHit = pii.scanPii("my key is sk-abcdef1234567890abcdef and phone 13812345678");
+  ok("pii detects high+warn", piiHit.blocked && piiHit.hasHigh && piiHit.hasWarn && piiHit.findings.length === 2);
+  const piiClean = pii.scanPii("gradient descent loss 14.7361");
+  ok("pii clean text passes", !piiClean.blocked && piiClean.findings.length === 0);
+
+  // ---------- stage 2: pipelines (upload, inspiration, source_sync) ----------
+  console.log("\n[pipelines]");
+  const runner = await import("../src/lib/pipeline/runner");
+  const sampleMd = Buffer.from(
+    "\uFEFF# 梯度下降实操笔记\n\n\n学习率从 1e-4 到 2e-4，参考 https://example.com/gd?utm_source=x&id=1\n\n## 核心原理\n通过损失函数梯度更新参数，验证 loss=14.7361。\n",
+    "utf8"
+  );
+  const up1 = runner.ingestUploadedFile({ filename: "gd-note.md", buffer: sampleMd });
+  eq("upload 1 staged", up1.state, "staged");
+  ok("upload 1 cleaned saves bytes", up1.bytesOut < up1.bytesIn && !!up1.score && up1.score.total > 30);
+
+  const upDup = runner.ingestUploadedFile({ filename: "gd-note.md", buffer: sampleMd });
+  eq("upload duplicate dropped", upDup.state, "dropped");
+  eq("duplicate points to first item", upDup.duplicateOf, up1.itemId);
+
+  const upPdf = runner.ingestUploadedFile({ filename: "paper.pdf", buffer: Buffer.from("%PDF-1.4 fake") });
+  eq("unsupported pdf blocked", upPdf.state, "blocked");
+
+  const secretKey = "sk-testsecretkey9999888877776666";
+  const upSecret = runner.ingestUploadedFile({
+    filename: "leak.md",
+    buffer: Buffer.from(`# Secret Test\nAPI_KEY=${secretKey}\n`, "utf8"),
+  });
+  eq("high-risk PII blocked", upSecret.state, "blocked");
+  const secretRun = telemetry.getRunWithEvents(upSecret.runId);
+  ok(
+    "secret never appears in telemetry messages",
+    !!secretRun && secretRun.events.every((e) => !e.message.includes(secretKey))
+  );
+
+  let approveBlockedThrew = false;
+  try {
+    runner.approveIngestItem({ id: upSecret.itemId!, target: "knowledge" });
+  } catch {
+    approveBlockedThrew = true;
+  }
+  ok("blocked item cannot be approved", approveBlockedThrew);
+
+  const approved = runner.approveIngestItem({
+    id: up1.itemId!,
+    target: "knowledge",
+    linkNodeIds: [k1],
+  });
+  ok("approve staged item commits knowledge + edge", approved.committedRef.startsWith("knowledge:") && approved.edgesAdded >= 1);
+
+  const patchRes = runner.exportLessonPatch(up1.itemId!);
+  ok("exportLessonPatch writes md and note", patchRes.mdPath.endsWith(".md") && patchRes.notePath.endsWith(".txt"));
+
+  const spark1 = inspiration.submitInspirationWithPipeline({
+    raw_text: "梯度下降在学习率过大时会发散，可以用动画展示 loss 曲线震荡",
+    link_url: "https://example.com/spark",
+  });
+  ok("inspiration pipeline commits", spark1.ok && !!spark1.id && !spark1.duplicate);
+  const sparkDup = inspiration.submitInspirationWithPipeline({
+    raw_text: "梯度下降在学习率过大时会发散，可以用动画展示 loss 曲线震荡",
+  });
+  ok("inspiration pipeline deduplicates", sparkDup.ok && sparkDup.duplicate === true);
+  const sparkBlocked = inspiration.submitInspirationWithPipeline({
+    raw_text: `leak ${secretKey}`,
+  });
+  ok("inspiration pipeline blocks high-risk PII", !sparkBlocked.ok && sparkBlocked.blocked === true);
+
+  // ---------- stage 3: deterministic telemetry ----------
+  console.log("\n[deterministic telemetry]");
+  const { computeFrameState, mulberry32, hashString } = await import("../src/lib/telemetry/deterministic");
+  const runForDet = telemetry.getRunWithEvents(up1.runId)!;
+  const sA = computeFrameState(runForDet.events, 420, 900, 60);
+  const sB = computeFrameState(runForDet.events, 420, 900, 60);
+  eq("computeFrameState is bit-identical across calls", sA, sB);
+  ok("computeFrameState empty events produces 0 packets", computeFrameState([], 100, 900, 60).activePackets.length === 0);
+  const rng1 = mulberry32(hashString("K01-03"));
+  const rng2 = mulberry32(hashString("K01-03"));
+  eq("seeded PRNG deterministic", [rng1(), rng1()], [rng2(), rng2()]);
+
+  // Cover blocked PII flash, dropped packets, and all source shapes
+  const mixedRunId = telemetry.startRun("upload", "api");
+  telemetry.emitEvent(mixedRunId, { stage: "INGEST", status: "start", source: "inspiration", bytesIn: 80, message: "spark in" });
+  telemetry.emitEvent(mixedRunId, { stage: "INGEST", status: "start", source: "feed:1", bytesIn: 90, message: "rss in" });
+  telemetry.emitEvent(mixedRunId, { stage: "DEDUP", status: "dropped", source: "feed:1", bytesIn: 90, bytesOut: 0, message: "dup rss" });
+  telemetry.emitEvent(mixedRunId, { stage: "PII_GATE", status: "blocked", source: "upload", message: "blocked key" });
+  telemetry.emitEvent(mixedRunId, { stage: "ERROR", status: "error", source: "upload", message: "err test" });
+  const mixedSummary = telemetry.finishRun(mixedRunId);
+  eq("finishRun counts errors & blocked", [mixedSummary.errors, mixedSummary.blocked], [1, 1]);
+  const mixedRun = telemetry.getRunWithEvents(mixedRunId)!;
+  const sBlocked = computeFrameState(mixedRun.events, 620, 900, 60);
+  ok("computeFrameState tracks blocked & dropped", sBlocked.blocked >= 1 || sBlocked.dropped >= 1);
+  ok("listRuns returns recent runs", telemetry.listRuns(10, 0).length >= 2);
+  ok("listEventsSince returns events", telemetry.listEventsSince(0, 50).length > 0);
+
+  // ---------- audit hardening & edge cases ----------
+  console.log("\n[audit hardening & edge cases]");
+  const { safeJsonParse } = await import("../src/lib/safe-json");
+  const { extractContent } = await import("../src/lib/pipeline/extract");
+  const { cleanText } = await import("../src/lib/pipeline/clean");
+
+  eq("safeJsonParse valid", safeJsonParse('{"a":1}', { a: 0 }), { a: 1 });
+  eq("safeJsonParse malformed fallback", safeJsonParse("{bad json", { a: 7 }), { a: 7 });
+  eq("safeJsonParse null fallback", safeJsonParse(null, [] as string[]), []);
+
+  const htmlExt = extractContent("page.html", Buffer.from("<script>alert(1)</script><h1>Title</h1><p>Body &amp; text</p><li>item</li>"));
+  ok("extract html strips script & keeps structure", htmlExt.supported && !htmlExt.text.includes("alert") && htmlExt.text.includes("# Title"));
+  const jsonExt = extractContent("data.json", Buffer.from('{"k":1}'));
+  ok("extract json pretty prints", jsonExt.supported && jsonExt.text.includes('"k": 1'));
+  const badJsonExt = extractContent("bad.json", Buffer.from("{not-json"));
+  ok("extract malformed json degrades safely", badJsonExt.supported && badJsonExt.text === "{not-json");
+
+  const noisy = ["Header Banner", "Line 1", "Header Banner", "Line 2", "Header Banner", "Line 3", "Header Banner", "", "", "", "https://a.com/?utm_source=x&fbclid=9&ok=1"].join("\n");
+  const cleanedNoisy = cleanText(noisy);
+  ok("cleanText removes repeated header noise & tracking params", !cleanedNoisy.cleaned.includes("Header Banner") && !cleanedNoisy.cleaned.includes("fbclid") && cleanedNoisy.cleaned.includes("ok=1"));
+
+  // Warn-level PII + reviewer editedText PII secondary gate + inspiration approve + reject + safe extension
+  const upWarn = runner.ingestUploadedFile({
+    filename: "contact..weird_ext_toolong12345.md",
+    buffer: Buffer.from("# 联系笔记\n\n测试邮箱 test@example.com 与梯度下降实验说明。\n", "utf8"),
+  });
+  eq("warn-level PII enters staged", upWarn.state, "staged");
+  ok("warn-level PII recorded", upWarn.piiFindings.some((f) => f.type === "email" && f.severity === "warn"));
+
+  let editedPiiBlocked = false;
+  try {
+    runner.approveIngestItem({
+      id: upWarn.itemId!,
+      target: "knowledge",
+      editedText: `reviewer accidentally pasted ${secretKey}`,
+    });
+  } catch {
+    editedPiiBlocked = true;
+  }
+  ok("approveIngestItem blocks high-risk PII in editedText", editedPiiBlocked);
+
+  const approvedInsp = runner.approveIngestItem({ id: upWarn.itemId!, target: "inspiration" });
+  ok("approveIngestItem target=inspiration commits", approvedInsp.committedRef.startsWith("inspiration:"));
+
+  const upToReject = runner.ingestUploadedFile({
+    filename: "discard.txt",
+    buffer: Buffer.from("这是一条待拒绝的临时草稿内容，包含足够字符用于测试流程。", "utf8"),
+  });
+  eq("rejectIngestItem succeeds", runner.rejectIngestItem(upToReject.itemId!, "out of scope").ok, true);
+  ok("listIngestItems filters by state", runner.listIngestItems("rejected", 20).some((x) => x.id === upToReject.itemId));
+
+  // ---------- ai-learning-lab source sync (isolated mock dir) ----------
+  console.log("\n[source sync]");
+  const sourceMod = await import("../src/lib/sources/ai-learning-lab");
+  const missingSync = sourceMod.syncAiLearningLab(path.join(tmpRoot, "does-not-exist"));
+  eq("missing source dir returns ok=false", missingSync.ok, false);
+
+  const mockLab = path.join(tmpRoot, "mock-ai-learning-lab");
+  fs.mkdirSync(path.join(mockLab, "knowledge-graph"), { recursive: true });
+  fs.mkdirSync(path.join(mockLab, "textbooks"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mockLab, "knowledge-graph", "KNOWLEDGE_MAP.json"),
+    JSON.stringify({
+      modules: [
+        {
+          id: "M99",
+          title: "测试模块",
+          lessons: [
+            { id: "K99-01", title: "测试前置", level: "L0", status: "PUBLISHED", prereq: [], goals: ["理解基础"] },
+            { id: "K99-02", title: "测试进阶", level: "L2", status: "DRAFTED", prereq: ["K99-01"], goals: ["掌握进阶"] },
+          ],
+        },
+      ],
+    }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(mockLab, "EXPERIMENT_REGISTRY.json"),
+    JSON.stringify({
+      experiments: [
+        { id: "EXP-99", title: "测试实验", knowledge_point: "K99-01", status: "VERIFIED", key_findings: ["误差下降 95%"] },
+      ],
+    }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(mockLab, "textbooks", "K99-01-demo.md"),
+    "# K99-01 测试前置\n\n\n核心内容 https://example.com/k99?utm_medium=test\n",
+    "utf8"
+  );
+
+  process.env.AI_LEARNING_LAB_DIR = mockLab;
+  const meta = sourceMod.getAiLearningLabMeta();
+  eq("getAiLearningLabMeta reads mock lessons & experiments", [meta.configured, meta.lessonsTotal, meta.experiments.length], [true, 2, 1]);
+
+  const sync1 = sourceMod.syncAiLearningLab(mockLab);
+  eq("mock sync 1 adds 2 nodes & 1 relation", [sync1.ok, sync1.nodesAdded, sync1.relationsAdded, sync1.textbooksSynced], [true, 2, 1, 1]);
+
+  const sync2 = sourceMod.syncAiLearningLab(mockLab);
+  eq("mock sync 2 drops 2 unchanged nodes", [sync2.ok, sync2.nodesAdded, sync2.nodesDropped], [true, 0, 2]);
+
+  fs.writeFileSync(path.join(mockLab, "textbooks", "K99-01-demo.md"), "# K99-01 测试前置\n\n已更新版本内容。\n", "utf8");
+  const sync3 = sourceMod.syncAiLearningLab(mockLab);
+  eq("mock sync 3 updates modified lesson", [sync3.ok, sync3.nodesUpdated, sync3.nodesDropped], [true, 1, 1]);
+
+  // Malformed EXPERIMENT_REGISTRY.json should degrade to partial without crashing
+  fs.writeFileSync(path.join(mockLab, "EXPERIMENT_REGISTRY.json"), "{corrupt", "utf8");
+  const syncCorrupt = sourceMod.syncAiLearningLab(mockLab);
+  ok("corrupt experiment registry handled gracefully", syncCorrupt.ok && syncCorrupt.errors === 1);
+  delete process.env.AI_LEARNING_LAB_DIR;
+
+  // ---------- browser pipeline (shared static Netlify engine) ----------
+  console.log("\n[browser pipeline]");
+  const { executeBrowserUploadPipeline } = await import("../src/web-deploy/browser-pipeline");
+  const bpRes = await executeBrowserUploadPipeline({
+    files: [
+      { name: "b1.md", text: "# 梯度下降笔记\n\n测试知识点 A 梯度实验 loss=12.34\n" },
+      { name: "b1-dup.md", text: "# 梯度下降笔记\n\n测试知识点 A 梯度实验 loss=12.34\n" },
+      { name: "b2.pdf", text: "%PDF" },
+      { name: "b3.md", text: `key=${secretKey}` },
+    ],
+    nextRunId: 201,
+    nextItemIdStart: 1,
+    existingStaged: [],
+    nodes: [
+      {
+        id: 1,
+        slug: "k1",
+        title: "测试知识点 A",
+        domain: "rag",
+        level: 1,
+        status: "learned",
+        confidence: "verified",
+        one_liner: "梯度下降原理",
+        principle: "",
+        experiment: "",
+        source_ref: null,
+      },
+    ],
+  });
+  eq("browser pipeline stages 1, blocks 2 (pdf + secret), drops 1 dup", bpRes.newStaged.map((x) => x.state), ["staged", "blocked", "blocked"]);
+  ok("browser pipeline links to matching node", bpRes.newStaged[0].links.length >= 1);
+  ok("browser pipeline redacts secret from all events", bpRes.events.every((e) => !e.message.includes(secretKey)));
+
   console.log("\n=== summary ===");
   console.log(`  passed: ${passed}`);
   console.log(`  failed: ${failed}`);
