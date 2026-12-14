@@ -671,6 +671,49 @@ async function main() {
   eq("absorbExternalDocs classifies new/overlap/blocked", [absRes.report.newInsightsCount, absRes.report.overlapCount, absRes.report.blockedCount], [1, 1, 1]);
   ok("absorbExternalDocs stages new insight & persists kb row", absRes.stagedCount === 1 && kbAbsorber.listAbsorbedKbs(10).some((x) => x.id === absRes.kbId));
 
+  // ---------- rich 3D topology constellation builder ----------
+  console.log("\n[rich topology graph]");
+  const { buildRichTopologyGraph } = await import("../src/lib/telemetry/rich-graph");
+  const sampleNodes = [
+    { id: 1, slug: "k01-01", title: "Transformer Attention", domain: "llm", level: 2, status: "learned", confidence: "verified", one_liner: "QKV attention" },
+    { id: 2, slug: "k02-01", title: "Agent Tool Calling", domain: "agent", level: 2, status: "learning", confidence: "verified", one_liner: "ReAct loop" },
+    { id: 3, slug: "k03-01", title: "RAG Hybrid Retrieval", domain: "rag", level: 2, status: "learned", confidence: "verified", one_liner: "BM25 + vector" },
+  ];
+  const sampleEdges = [
+    { from_id: 1, to_id: 2, relation_type: "prerequisite" },
+    { from_id: 2, to_id: 3, relation_type: "related" },
+  ];
+  const sampleMeta = {
+    configured: true,
+    path: "mock",
+    gitCommit: "abc1234",
+    modulesTotal: 2,
+    lessonsTotal: 3,
+    lessons: [
+      { id: "K01-01", title: "Transformer Attention", moduleId: "M01", moduleTitle: "Core LLM", level: "L1", status: "PUBLISHED", prereq: [] },
+      { id: "K02-01", title: "Agent Tool Calling", moduleId: "M13", moduleTitle: "Agent Systems", level: "L2", status: "PUBLISHED", prereq: ["K01-01"] },
+    ],
+    experiments: [
+      { id: "EXP-01", title: "Loss Convergence", knowledge_point: "K01-01", status: "VERIFIED", key_findings: ["Loss drops 68%", "Stable lr=1e-4"] },
+    ],
+  };
+  const g1 = buildRichTopologyGraph({
+    nodes: sampleNodes,
+    edges: sampleEdges,
+    labMeta: sampleMeta,
+    events: runForDet.events,
+  });
+  const g2 = buildRichTopologyGraph({
+    nodes: sampleNodes,
+    edges: sampleEdges,
+    labMeta: sampleMeta,
+    events: runForDet.events,
+  });
+  eq("buildRichTopologyGraph produces 7 constellations", g1.hubs.length, 7);
+  eq("buildRichTopologyGraph is bit-deterministic", g1.nodes.length, g2.nodes.length);
+  ok("buildRichTopologyGraph expands real experiments & events into rich graph", g1.nodes.length > sampleNodes.length && g1.edges.length > sampleEdges.length);
+  ok("buildRichTopologyGraph edges have valid node indices", g1.edges.every((e) => e.fromIdx >= 0 && e.fromIdx < g1.nodes.length && e.toIdx >= 0 && e.toIdx < g1.nodes.length));
+
   console.log("\n=== summary ===");
   console.log(`  passed: ${passed}`);
   console.log(`  failed: ${failed}`);

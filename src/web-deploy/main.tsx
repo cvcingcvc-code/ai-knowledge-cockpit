@@ -122,7 +122,7 @@ function App() {
   const [snap, setSnap] = useState<SnapshotData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"cockpit" | "xradar" | "absorber" | "ingest" | "review" | "knowledge">("cockpit");
-  const [cockpitTheme, setCockpitTheme] = useState<CockpitTheme>("dark");
+  const [cockpitTheme, setCockpitTheme] = useState<CockpitTheme>("light");
   const [inspectedNode, setInspectedNode] = useState<FullNode | null>(null);
 
   const [extraNodes, setExtraNodes] = useState<FullNode[]>([]);
@@ -823,8 +823,16 @@ function App() {
                     >
                       {mergedStats.runs_total} RUNS
                     </span>
-                    <span className="flex items-center gap-1.5 rounded-full bg-[#1F9D6B]/15 px-3 py-1 font-semibold text-[#34D399]">
-                      <span className="h-2 w-2 rounded-full bg-[#34D399]" />
+                    <span
+                      className={`flex items-center gap-1.5 rounded-full bg-[#1F9D6B]/15 px-3 py-1 font-semibold ${
+                        cockpitTheme === "dark" ? "text-[#34D399]" : "text-[#1F9D6B]"
+                      }`}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          cockpitTheme === "dark" ? "bg-[#34D399]" : "bg-[#1F9D6B]"
+                        }`}
+                      />
                       LIVE
                     </span>
                   </div>
@@ -835,8 +843,10 @@ function App() {
                     nodes={allNodes}
                     edges={allEdges}
                     frameState={frameState}
+                    labMeta={snap.labMeta}
+                    events={activeRunEntry?.events ?? []}
                     width={1052}
-                    height={595}
+                    height={632}
                     isEmpty={false}
                     theme={cockpitTheme}
                     interactive={true}

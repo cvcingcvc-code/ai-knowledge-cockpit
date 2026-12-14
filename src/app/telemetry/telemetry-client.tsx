@@ -272,13 +272,25 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
         </div>
 
         <div className="flex items-center gap-3 text-[10px]" style={mono}>
-          <span className="rounded-full border border-[#E4E2DC] bg-[#F3F2EE] px-2.5 py-1">
+          <span
+            className={`rounded-full border px-2.5 py-1 ${
+              isDark ? "border-[#1E293B] bg-[#1E293B]/60" : "border-[#E4E2DC] bg-[#F3F2EE]"
+            }`}
+          >
             {snapshot.stats.knowledge_nodes} NODES
           </span>
-          <span className="rounded-full border border-[#E4E2DC] bg-[#F3F2EE] px-2.5 py-1">
+          <span
+            className={`rounded-full border px-2.5 py-1 ${
+              isDark ? "border-[#1E293B] bg-[#1E293B]/60" : "border-[#E4E2DC] bg-[#F3F2EE]"
+            }`}
+          >
             {snapshot.stats.knowledge_relations} EDGES
           </span>
-          <span className="rounded-full border border-[#E4E2DC] bg-[#F3F2EE] px-2.5 py-1">
+          <span
+            className={`rounded-full border px-2.5 py-1 ${
+              isDark ? "border-[#1E293B] bg-[#1E293B]/60" : "border-[#E4E2DC] bg-[#F3F2EE]"
+            }`}
+          >
             {snapshot.stats.runs_total} RUNS
           </span>
           <span
@@ -307,8 +319,10 @@ export function TelemetryClient({ initial }: { initial: SnapshotPayload }) {
           nodes={snapshot.nodes}
           edges={snapshot.edges}
           frameState={frameState}
+          labMeta={snapshot.labMeta}
+          events={activeEvents}
           width={1052}
-          height={595}
+          height={632}
           isEmpty={isEmpty}
           theme={cockpitTheme}
           interactive={!isExport}
