@@ -4,7 +4,7 @@
 - **仓库分支**：`main`（同步推送至 `https://github.com/cvcingcvc-code/ai-knowledge-cockpit`）
 - **线上部署**：`https://ai-knowledge-cockpit.netlify.app` (`siteId: 9fd2f6aa-efc4-4f59-8a4f-9c3832b7a846`)
 - **真实数据基线**：89 知识节点 · 123 关系边 · 12 次真实 Run · 7 条 X 博主 Style DNA 帖子
-- **测试基线**：183/183 PASS · V8 函数覆盖率 91.7%
+- **测试基线**：186/186 PASS · V8 函数覆盖率 92.6%
 - **个人记忆库**：`E:\Projects\knowledge-vault`（飞书 1,395 节点索引 + 35 篇原文 + 21 张重写思路卡片 + 63 SFT / 21 DPO 私有训练语料 + 1 篇待签字发布原创长推）
 
 ## 已完成里程碑

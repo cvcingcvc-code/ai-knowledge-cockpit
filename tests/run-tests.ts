@@ -766,6 +766,33 @@ async function main() {
   });
   eq("publish gate blocks high-overlap copycat content", gateCopy.canPublish, false);
 
+  // Multi-platform composer coverage + callout collision solver tests
+  const draftWechat = composeEvolvedDraft({ topic: "Harness 深度复盘", platform: "wechat", nodes: sampleNodes });
+  const draftXhs = composeEvolvedDraft({ topic: "AI 工程效率", platform: "xiaohongshu", nodes: sampleNodes });
+  const draftShort = composeEvolvedDraft({ topic: "短推速览", platform: "x_post", nodes: sampleNodes });
+  ok("composeEvolvedDraft supports wechat/xiaohongshu/x_post", draftWechat.body.includes("## 一、") && draftXhs.body.includes("📌") && draftShort.body.length > 80);
+
+  const { layoutCalloutCards } = await import("../src/lib/telemetry/callout-layout");
+  const placedCards = layoutCalloutCards({
+    anchors: [
+      { id: "01", sx: 560, sy: 290, hr: 20 },
+      { id: "02", sx: 575, sy: 300, hr: 20 },
+      { id: "03", sx: 590, sy: 310, hr: 20 },
+      { id: "04", sx: 450, sy: 220, hr: 20 },
+    ],
+    cx: 526,
+    cy: 294,
+    width: 1052,
+    plotH: 588,
+    cardW: 160,
+    cardH: 34,
+  });
+  eq("layoutCalloutCards preserves card count", placedCards.length, 4);
+  ok(
+    "layoutCalloutCards keeps all cards inside viewport bounds",
+    placedCards.every((c) => c.x >= 14 && c.x + 160 <= 1052 - 14 && c.y >= 44 && c.y + 34 <= 588 - 12)
+  );
+
   console.log("\n=== summary ===");
   console.log(`  passed: ${passed}`);
   console.log(`  failed: ${failed}`);

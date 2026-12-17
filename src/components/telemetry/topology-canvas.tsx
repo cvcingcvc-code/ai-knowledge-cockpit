@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { hashString, mulberry32, type ComputedFrameState } from "@/lib/telemetry/deterministic";
 import { buildRichTopologyGraph } from "@/lib/telemetry/rich-graph";
+import { layoutCalloutCards } from "@/lib/telemetry/callout-layout";
 import type { AiLearningLabMeta } from "@/lib/sources/ai-learning-lab";
 import type { PipelineEvent } from "@/lib/telemetry/types";
 
@@ -129,6 +130,7 @@ export function TopologyCanvas({
   onNodeClick?: (node: TopologyNode) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bgCacheRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
   const screenHitsRef = useRef<ScreenHitNode[]>([]);
   const [hovered, setHovered] = useState<{ node: PositionedRichNode; x: number; y: number } | null>(
     null
@@ -223,19 +225,6 @@ export function TopologyCanvas({
 
     const footerH = 44; // space for legend + 7-color proportion bar
     const plotH = height - footerH;
-
-    // 1. Background
-    if (isDark) {
-      const bg = ctx.createRadialGradient(width * 0.5, plotH * 0.5, 40, width * 0.5, plotH * 0.5, width * 0.7);
-      bg.addColorStop(0, "#10182C");
-      bg.addColorStop(0.65, "#090D18");
-      bg.addColorStop(1, "#05070E");
-      ctx.fillStyle = bg;
-    } else {
-      ctx.fillStyle = "#F7F6F1";
-    }
-    ctx.fillRect(0, 0, width, height);
-
     const cx = width * 0.5;
     const cy = plotH * 0.50;
     const effZoom = interactive ? zoom : 1;
@@ -244,27 +233,61 @@ export function TopologyCanvas({
     const effEl = Math.max(-45, Math.min(60, frameState.camElDeg + (interactive ? elOffset : 0)));
     const azRad = (effAz * Math.PI) / 180;
     const elRad = (effEl * Math.PI) / 180;
-
-    // 2. Ultra-fine engineering polar + grid backdrop
-    ctx.save();
-    ctx.strokeStyle = isDark ? "rgba(56, 189, 248, 0.055)" : "rgba(22, 22, 29, 0.042)";
-    ctx.lineWidth = 1;
-    const step = 42;
-    for (let x = cx % step; x < width; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, plotH);
-      ctx.stroke();
-    }
-    for (let y = cy % step; y < plotH; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-    }
-
     const maxR = Math.min(width, plotH) * 0.45 * effZoom;
 
+    // 1 & 2. Offscreen-cached static backdrop (background fill + engineering grid + outer degree ticks)
+    const cacheKey = `${width}x${height}@${dpr}:${theme}:${effZoom.toFixed(3)}`;
+    if (!bgCacheRef.current || bgCacheRef.current.key !== cacheKey) {
+      const off = document.createElement("canvas");
+      off.width = Math.round(width * dpr);
+      off.height = Math.round(height * dpr);
+      const bctx = off.getContext("2d");
+      if (bctx) {
+        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (isDark) {
+          const bg = bctx.createRadialGradient(width * 0.5, plotH * 0.5, 40, width * 0.5, plotH * 0.5, width * 0.7);
+          bg.addColorStop(0, "#10182C");
+          bg.addColorStop(0.65, "#090D18");
+          bg.addColorStop(1, "#05070E");
+          bctx.fillStyle = bg;
+        } else {
+          bctx.fillStyle = "#F7F6F1";
+        }
+        bctx.fillRect(0, 0, width, height);
+
+        bctx.strokeStyle = isDark ? "rgba(56, 189, 248, 0.055)" : "rgba(22, 22, 29, 0.042)";
+        bctx.lineWidth = 1;
+        const step = 42;
+        for (let x = cx % step; x < width; x += step) {
+          bctx.beginPath();
+          bctx.moveTo(x, 0);
+          bctx.lineTo(x, plotH);
+          bctx.stroke();
+        }
+        for (let y = cy % step; y < plotH; y += step) {
+          bctx.beginPath();
+          bctx.moveTo(0, y);
+          bctx.lineTo(width, y);
+          bctx.stroke();
+        }
+
+        bctx.fillStyle = isDark ? "rgba(148,163,184,0.45)" : "rgba(107,107,118,0.5)";
+        bctx.font = '8.5px "JetBrains Mono", ui-monospace, monospace';
+        bctx.textAlign = "center";
+        for (let deg = 0; deg < 360; deg += 30) {
+          const a = (deg * Math.PI) / 180;
+          const rx = cx + Math.cos(a) * (maxR + 11);
+          const ry = cy + Math.sin(a) * (maxR + 11);
+          if (ry > 36 && ry < plotH - 8) {
+            bctx.fillText(`${deg}°`, rx, ry + 3);
+          }
+        }
+      }
+      bgCacheRef.current = { key: cacheKey, canvas: off };
+    }
+    ctx.drawImage(bgCacheRef.current.canvas, 0, 0, width, height);
+
+    ctx.save();
     // Subtle polar sweep arc
     if (!isEmpty) {
       const sweepAngle = (frameState.progress * Math.PI * 4) % (Math.PI * 2);
@@ -304,19 +327,6 @@ export function TopologyCanvas({
       ctx.stroke();
     }
     ctx.setLineDash([]);
-
-    // Degree tick labels around outer polar circle
-    ctx.fillStyle = isDark ? "rgba(148,163,184,0.45)" : "rgba(107,107,118,0.5)";
-    ctx.font = '8.5px "JetBrains Mono", ui-monospace, monospace';
-    ctx.textAlign = "center";
-    for (let deg = 0; deg < 360; deg += 30) {
-      const a = (deg * Math.PI) / 180;
-      const rx = cx + Math.cos(a) * (maxR + 11);
-      const ry = cy + Math.sin(a) * (maxR + 11);
-      if (ry > 36 && ry < plotH - 8) {
-        ctx.fillText(`${deg}°`, rx, ry + 3);
-      }
-    }
     ctx.restore();
 
     const { hubCenters, positioned, richEdges } = layout;
@@ -704,93 +714,28 @@ export function TopologyCanvas({
     ctx.font = '8px "JetBrains Mono", ui-monospace, monospace';
     ctx.fillText("SELF-EVOLVING PIPELINE", cx, cy + 55);
 
-    // 9b. Deterministic Collision-Free Callout Annotation Cards (relaxed against each other, Core & Hub Spheres!)
+    // 9b. Deterministic Collision-Free Callout Annotation Cards (via pure layoutCalloutCards solver)
     const cardW = 160;
     const cardH = 34;
-    const callouts = projectedHubs.map(({ hub, p }) => {
-      const hr = 19.5 * p.persp;
-      const dx = p.sx - cx;
-      const dy = p.sy - cy;
-      const len = Math.max(1, Math.hypot(dx, dy));
-      const dirX = dx / len;
-      const dirY = dy / len;
-      const rawX = p.sx + dirX * (hr + 46) - cardW * 0.5;
-      const rawY = p.sy + dirY * (hr + 42) - cardH * 0.5;
-      return {
-        hub,
-        p,
-        hr,
-        x: Math.max(14, Math.min(width - cardW - 14, rawX)),
-        y: Math.max(44, Math.min(plotH - cardH - 12, rawY)),
-      };
+    const placed = layoutCalloutCards({
+      anchors: projectedHubs.map(({ hub, p }) => ({
+        id: hub.code,
+        sx: p.sx,
+        sy: p.sy,
+        hr: 19.5 * p.persp,
+      })),
+      cx,
+      cy,
+      width,
+      plotH,
+      cardW,
+      cardH,
     });
-
-    const coreRect = { x: cx - 90, y: cy - 36, w: 180, h: 106 };
-    for (let iter = 0; iter < 24; iter++) {
-      // Card-to-card separation
-      for (let i = 0; i < callouts.length; i++) {
-        for (let j = i + 1; j < callouts.length; j++) {
-          const a = callouts[i];
-          const b = callouts[j];
-          const ox = Math.min(a.x + cardW + 8, b.x + cardW + 8) - Math.max(a.x, b.x);
-          const oy = Math.min(a.y + cardH + 8, b.y + cardH + 8) - Math.max(a.y, b.y);
-          if (ox > 0 && oy > 0) {
-            if (oy < ox) {
-              const push = oy * 0.55;
-              if (a.y <= b.y) {
-                a.y -= push;
-                b.y += push;
-              } else {
-                a.y += push;
-                b.y -= push;
-              }
-            } else {
-              const push = ox * 0.55;
-              if (a.x <= b.x) {
-                a.x -= push;
-                b.x += push;
-              } else {
-                a.x += push;
-                b.x -= push;
-              }
-            }
-          }
-        }
-      }
-
-      // Push cards away from Center Core & all 7 Hub Spheres
-      for (const c of callouts) {
-        // Core exclusion
-        const oxC = Math.min(c.x + cardW, coreRect.x + coreRect.w) - Math.max(c.x, coreRect.x);
-        const oyC = Math.min(c.y + cardH, coreRect.y + coreRect.h) - Math.max(c.y, coreRect.y);
-        if (oxC > 0 && oyC > 0) {
-          const dcx = c.x + cardW * 0.5 - cx;
-          const dcy = c.y + cardH * 0.5 - cy;
-          if (Math.abs(dcx) > Math.abs(dcy)) c.x += dcx >= 0 ? oxC * 0.65 : -oxC * 0.65;
-          else c.y += dcy >= 0 ? oyC * 0.65 : -oyC * 0.65;
-        }
-
-        // Hub sphere exclusion
-        for (const h of projectedHubs) {
-          const hr = 22 * h.p.persp;
-          const nearX = Math.max(c.x, Math.min(h.p.sx, c.x + cardW));
-          const nearY = Math.max(c.y, Math.min(h.p.sy, c.y + cardH));
-          const dist = Math.hypot(nearX - h.p.sx, nearY - h.p.sy);
-          if (dist < hr + 6) {
-            const pdx = c.x + cardW * 0.5 - h.p.sx;
-            const pdy = c.y + cardH * 0.5 - h.p.sy;
-            const plen = Math.max(1, Math.hypot(pdx, pdy));
-            const push = hr + 8 - dist;
-            c.x += (pdx / plen) * push * 0.7;
-            c.y += (pdy / plen) * push * 0.7;
-          }
-        }
-
-        // Clamp inside viewport margins
-        c.x = Math.max(14, Math.min(width - cardW - 14, c.x));
-        c.y = Math.max(44, Math.min(plotH - cardH - 12, c.y));
-      }
-    }
+    const callouts = placed.map((pl, idx) => ({
+      ...pl,
+      hub: projectedHubs[idx].hub,
+      p: projectedHubs[idx].p,
+    }));
 
     // Draw crisp leader lines first, then glass cards on very top
     for (const c of callouts) {

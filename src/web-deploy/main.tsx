@@ -10,9 +10,7 @@ import {
   Pause,
   Film,
   ShieldAlert,
-  Check,
   X,
-  Search,
   Sparkles,
   RotateCcw,
   Radio,
@@ -46,6 +44,11 @@ import {
   type BrowserXPost,
 } from "./studio-tabs";
 import { EvolutionStudioTab, type PublishedContentAsset } from "./evolution-studio-tab";
+import {
+  IngestWorkspaceTab,
+  KnowledgeWorkspaceTab,
+  ReviewWorkspaceTab,
+} from "./workspace-tabs";
 
 interface SnapshotData {
   exportedAt: string;
@@ -146,7 +149,6 @@ function App() {
   const [searchQ, setSearchQ] = useState<string>("");
   const [selectedReviewId, setSelectedReviewId] = useState<number | null>(null);
   const [checkedLinks, setCheckedLinks] = useState<number[]>([]);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const fps = 60;
   const totalFrames = 900;
@@ -331,11 +333,22 @@ function App() {
   };
 
   const handleBrowserFiles = async (fileList: File[]) => {
+    const MAX_BROWSER_FILE_BYTES = 2 * 1024 * 1024; // 2MB browser-side OOM guard
     const loaded: Array<{ name: string; text: string }> = [];
+    const oversized: string[] = [];
     for (const f of fileList) {
+      if (f.size > MAX_BROWSER_FILE_BYTES) {
+        oversized.push(`${f.name} (${(f.size / 1_048_576).toFixed(1)} MB)`);
+        continue;
+      }
       loaded.push({ name: f.name, text: await f.text() });
     }
-    await runBrowserUploadPipeline(loaded);
+    if (oversized.length > 0) {
+      setToast(`已拦截超大文件（浏览器端单文件上限 2MB）：${oversized.join(", ")}`);
+    }
+    if (loaded.length > 0) {
+      await runBrowserUploadPipeline(loaded);
+    }
   };
 
   const handleSparkSubmit = async () => {
@@ -978,298 +991,54 @@ function App() {
         )}
 
         {tab === "ingest" && (
-          <div className="space-y-4">
-            <div className="rounded-2xl border-2 border-dashed border-[#E4E2DC] bg-white p-10 text-center">
-              <Upload size={28} className="mx-auto text-[#6B6B76]" />
-              <div className="mt-2 text-sm font-semibold">拖拽或选择真实文件，在线运行 9 段确定性清洗管道</div>
-              <p className="mt-1 text-xs text-[#6B6B76]">
-                支持 .md / .txt / .html / .json · 与本地 SQLite 引擎共享同一套 clean / pii / structure / score 源码
-              </p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files) handleBrowserFiles(Array.from(e.target.files));
-                  e.target.value = "";
-                }}
-              />
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  className="rounded-lg bg-[#16161D] px-4 py-2 text-xs font-medium text-white hover:opacity-90"
-                >
-                  选择本地文件上传
-                </button>
-                <button
-                  onClick={() =>
-                    runBrowserUploadPipeline([
-                      {
-                        name: "rag-retrieval-notes.md",
-                        text: "\uFEFF# RAG 检索失败排查手册\n\n\n参考 https://example.com/rag?utm_campaign=test&v=2\n\n## 常见误区\n分块过大导致召回率下降，建议结合 FTS5 关键词 + 向量重排，实测命中率提升 34.5%。\n",
-                      },
-                    ])
-                  }
-                  className="rounded-lg border border-[#E4E2DC] px-4 py-2 text-xs font-medium hover:bg-[#F3F2EE]"
-                >
-                  用示例笔记测试清洗
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-[#E4E2DC] bg-white p-4">
-              <div className="mb-2 text-sm font-semibold">本会话接入记录（{stagedItems.length}）</div>
-              {stagedItems.length === 0 ? (
-                <div className="py-6 text-center text-xs text-[#6B6B76]">暂无上传记录，上传后会立刻展示清洗压缩率与评分</div>
-              ) : (
-                <div className="divide-y divide-[#F3F2EE] text-xs">
-                  {stagedItems.map((it) => (
-                    <div key={it.id} className="flex items-center justify-between py-2.5">
-                      <div>
-                        <div className="font-semibold">#{it.id} · {it.filename}</div>
-                        <div className="text-[11px] text-[#6B6B76]" style={mono}>
-                          sha256:{it.sha256.slice(0, 10)} · {it.bytesIn}B → {it.bytesOut}B
-                          {it.score ? ` · score ${it.score.total}/100` : ""}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                            it.state === "committed"
-                              ? "bg-[#1F9D6B]/15 text-[#1F9D6B]"
-                              : it.state === "blocked"
-                              ? "bg-[#D2463C]/15 text-[#D2463C]"
-                              : "bg-[#3E8EE6]/15 text-[#3E8EE6]"
-                          }`}
-                        >
-                          {it.state}
-                        </span>
-                        {it.state === "staged" && (
-                          <button
-                            onClick={() => {
-                              setSelectedReviewId(it.id);
-                              setCheckedLinks(it.links.slice(0, 2).map((l) => l.nodeId));
-                              setTab("review");
-                            }}
-                            className="rounded border border-[#E4E2DC] px-2 py-0.5 hover:bg-[#F3F2EE]"
-                          >
-                            去复核
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <IngestWorkspaceTab
+            stagedItems={stagedItems}
+            onFilesSelected={handleBrowserFiles}
+            onRunSample={() =>
+              runBrowserUploadPipeline([
+                {
+                  name: "rag-retrieval-notes.md",
+                  text: "\uFEFF# RAG 检索失败排查手册\n\n\n参考 https://example.com/rag?utm_campaign=test&v=2\n\n## 常见误区\n分块过大导致召回率下降，建议结合 FTS5 关键词 + 向量重排，实测命中率提升 34.5%。\n",
+                },
+              ])
+            }
+            onGoReview={(it) => {
+              setSelectedReviewId(it.id);
+              setCheckedLinks(it.links.slice(0, 2).map((l) => l.nodeId));
+              setTab("review");
+            }}
+            isDark={isDarkPage}
+          />
         )}
 
         {tab === "review" && (
-          <div className="rounded-2xl border border-[#E4E2DC] bg-white p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-bold">待入库复核台（人在环中）</h2>
-                <p className="text-xs text-[#6B6B76]">
-                  左右对比原文与清洗稿，勾选关联知识点并批准后，新节点与关系将实时长入 3D 拓扑图；高危 PII 拦截项禁止批准。
-                </p>
-              </div>
-              <span className="rounded-full bg-[#3E8EE6]/15 px-2.5 py-1 text-xs font-semibold text-[#3E8EE6]">
-                待处理 {pendingReview.length}
-              </span>
-            </div>
-
-            {pendingReview.length === 0 ? (
-              <div className="py-10 text-center text-xs text-[#6B6B76]">
-                暂无待复核条目，请先在「实时驾驶舱」或「文件清洗台」上传文件。
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                <div className="space-y-1.5 lg:col-span-4">
-                  {pendingReview.map((it) => (
-                    <button
-                      key={it.id}
-                      onClick={() => {
-                        setSelectedReviewId(it.id);
-                        setCheckedLinks(it.links.slice(0, 2).map((l) => l.nodeId));
-                      }}
-                      className={`w-full rounded-xl border p-2.5 text-left text-xs ${
-                        activeReview?.id === it.id ? "border-[#16161D] bg-[#F3F2EE]" : "border-[#E4E2DC]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold">#{it.id} {it.filename}</span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                            it.state === "blocked" ? "bg-[#D2463C]/15 text-[#D2463C]" : "bg-[#3E8EE6]/15 text-[#3E8EE6]"
-                          }`}
-                        >
-                          {it.state}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-[11px] text-[#6B6B76]" style={mono}>
-                        {it.bytesIn}B → {it.bytesOut}B
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="space-y-3 lg:col-span-8">
-                  {activeReview && (
-                    <>
-                      {activeReview.piiFindings.length > 0 && (
-                        <div className="rounded-xl border border-[#D2463C]/40 bg-[#D2463C]/10 p-3 text-xs text-[#D2463C]">
-                          <div className="flex items-center gap-1.5 font-semibold">
-                            <ShieldAlert size={14} /> 隐私闸门提示（仅显示类型与行号，不展示原文）
-                          </div>
-                          <div className="mt-1 flex flex-wrap gap-1.5">
-                            {activeReview.piiFindings.map((f, i) => (
-                              <span key={i} className="rounded bg-white px-2 py-0.5 text-[11px]">
-                                {f.type} ({f.severity}) @ L{f.line}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <div>
-                          <div className="mb-1 text-[11px] font-semibold text-[#6B6B76]">原文（脱敏预览）</div>
-                          <pre className="h-44 overflow-auto rounded-lg border border-[#E4E2DC] bg-[#F3F2EE] p-2.5 text-[11px] whitespace-pre-wrap">
-                            {redactText(activeReview.rawText)}
-                          </pre>
-                        </div>
-                        <div>
-                          <div className="mb-1 text-[11px] font-semibold text-[#6B6B76]">清洗与结构化稿（cleaned）</div>
-                          <pre className="h-44 overflow-auto rounded-lg border border-[#E4E2DC] bg-[#F3F2EE] p-2.5 text-[11px] whitespace-pre-wrap">
-                            {activeReview.cleanedText || "(已被隐私闸门或格式校验拦截)"}
-                          </pre>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <div className="rounded-lg border border-[#E4E2DC] p-2.5 text-xs">
-                          <div className="mb-1.5 font-semibold">建议关联知识点</div>
-                          {activeReview.links.length === 0 ? (
-                            <div className="text-[#6B6B76]">暂无高匹配知识点</div>
-                          ) : (
-                            <div className="space-y-1">
-                              {activeReview.links.map((l) => (
-                                <label key={l.nodeId} className="flex items-center gap-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={checkedLinks.includes(l.nodeId)}
-                                    onChange={(e) =>
-                                      setCheckedLinks((prev) =>
-                                        e.target.checked
-                                          ? [...prev, l.nodeId]
-                                          : prev.filter((id) => id !== l.nodeId)
-                                      )
-                                    }
-                                  />
-                                  <span className="truncate">{l.title}</span>
-                                  <span className="ml-auto text-[10px] text-[#6B6B76]" style={mono}>{l.score}</span>
-                                </label>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        <div className="rounded-lg border border-[#E4E2DC] p-2.5 text-xs">
-                          <div className="mb-1.5 font-semibold">
-                            6 维确定性评分：{activeReview.score?.total ?? 0} / 100
-                          </div>
-                          <div className="space-y-1 text-[11px]">
-                            {(activeReview.score?.dimensions ?? []).map((d) => (
-                              <div key={d.label} className="flex justify-between">
-                                <span className="text-[#6B6B76]">{d.label}</span>
-                                <span style={mono}>{d.score}/{d.max}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          disabled={activeReview.state === "blocked"}
-                          onClick={() => approveStaged(activeReview)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#1F9D6B] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-40"
-                        >
-                          <Check size={13} /> 批准入知识库并更新 3D 拓扑
-                        </button>
-                        <button
-                          onClick={() => rejectStaged(activeReview.id)}
-                          className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[#D2463C]/40 px-3.5 py-1.5 text-xs font-medium text-[#D2463C] hover:bg-[#D2463C]/10"
-                        >
-                          <X size={13} /> 拒绝
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+          <ReviewWorkspaceTab
+            pendingReview={pendingReview}
+            activeReview={activeReview}
+            checkedLinks={checkedLinks}
+            onSelectReview={(it) => {
+              setSelectedReviewId(it.id);
+              setCheckedLinks(it.links.slice(0, 2).map((l) => l.nodeId));
+            }}
+            onToggleLink={(nodeId, checked) =>
+              setCheckedLinks((prev) => (checked ? [...prev, nodeId] : prev.filter((id) => id !== nodeId)))
+            }
+            onApprove={approveStaged}
+            onReject={rejectStaged}
+            isDark={isDarkPage}
+          />
         )}
 
         {tab === "knowledge" && (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2 rounded-xl border border-[#E4E2DC] bg-white px-3 py-2">
-              <Search size={14} className="text-[#6B6B76]" />
-              <input
-                value={searchQ}
-                onChange={(e) => setSearchQ(e.target.value)}
-                placeholder="搜索真实同步的 68 个知识点 / 领域 / 实验结论..."
-                className="w-full bg-transparent text-xs outline-none"
-              />
-            </div>
-
-            {inspirations.length > 0 && (
-              <div className="rounded-xl border border-[#E4E2DC] bg-white p-3.5">
-                <div className="mb-2 text-xs font-semibold">本会话速记灵感（{inspirations.length}）</div>
-                <div className="space-y-1.5 text-xs">
-                  {inspirations.map((sp) => (
-                    <div key={sp.id} className="flex items-center justify-between rounded-lg bg-[#F3F2EE] px-3 py-2">
-                      <span>{sp.text}</span>
-                      <span className="text-[10px] text-[#6B6B76]" style={mono}>
-                        score {sp.score} {sp.topLink ? `· → ${sp.topLink}` : ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-              {filteredNodes.map((n) => (
-                <div key={n.id} className="rounded-xl border border-[#E4E2DC] bg-white p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded bg-[#F3F2EE] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#6B6B76]" style={mono}>
-                      {n.domain}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[9.5px] font-semibold uppercase ${
-                        n.confidence === "verified"
-                          ? "bg-[#1F9D6B]/15 text-[#1F9D6B]"
-                          : "bg-[#9A9AA3]/15 text-[#6B6B76]"
-                      }`}
-                      style={mono}
-                    >
-                      {n.confidence}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 text-xs font-bold text-[#16161D]">{n.title}</div>
-                  <p className="mt-1 line-clamp-2 text-[11px] text-[#6B6B76]">{n.one_liner}</p>
-                  {n.experiment && (
-                    <div className="mt-2 rounded bg-[#1F9D6B]/8 p-1.5 text-[10px] text-[#1F9D6B]" style={mono}>
-                      {n.experiment.slice(0, 110)}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
+          <KnowledgeWorkspaceTab
+            totalCount={allNodes.length}
+            filteredNodes={filteredNodes}
+            inspirations={inspirations}
+            searchQ={searchQ}
+            onSearchChange={setSearchQ}
+            onInspectNode={setInspectedNode}
+            isDark={isDarkPage}
+          />
         )}
       </main>
 
