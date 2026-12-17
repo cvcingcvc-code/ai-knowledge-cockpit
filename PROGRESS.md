@@ -1,10 +1,11 @@
 # PROGRESS.md — 跨会话连续性状态记录
 
-## 当前基线状态（2026-12-15）
+## 当前基线状态（2026-12-17）
 - **仓库分支**：`main`（同步推送至 `https://github.com/cvcingcvc-code/ai-knowledge-cockpit`）
 - **线上部署**：`https://ai-knowledge-cockpit.netlify.app` (`siteId: 9fd2f6aa-efc4-4f59-8a4f-9c3832b7a846`)
-- **测试基线**：177/177 PASS · V8 函数覆盖率 92.3%
-- **个人记忆库**：`E:\Projects\knowledge-vault`（飞书「磊叔的AI知识库」1,395 节点索引 + 35 篇重点原文 + 18 张重写思路卡片 + SFT/DPO 私有训练语料）
+- **真实数据基线**：89 知识节点 · 123 关系边 · 12 次真实 Run · 7 条 X 博主 Style DNA 帖子
+- **测试基线**：183/183 PASS · V8 函数覆盖率 91.7%
+- **个人记忆库**：`E:\Projects\knowledge-vault`（飞书 1,395 节点索引 + 35 篇原文 + 21 张重写思路卡片 + 63 SFT / 21 DPO 私有训练语料 + 1 篇待签字发布原创长推）
 
 ## 已完成里程碑
 - [x] 阶段 0–5：SQLite v3/v4 迁移、9 段清洗与 PII 闸门、SSE 遥测、60fps 视频导出、安全审计、X 风格雷达、外部知识库吸收

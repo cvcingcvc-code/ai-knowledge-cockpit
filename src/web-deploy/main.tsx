@@ -45,6 +45,7 @@ import {
   type BrowserAbsorbedKb,
   type BrowserXPost,
 } from "./studio-tabs";
+import { EvolutionStudioTab, type PublishedContentAsset } from "./evolution-studio-tab";
 
 interface SnapshotData {
   exportedAt: string;
@@ -121,7 +122,7 @@ function ResponsiveCockpitFrame({ children }: { children: React.ReactNode }) {
 function App() {
   const [snap, setSnap] = useState<SnapshotData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"cockpit" | "xradar" | "absorber" | "ingest" | "review" | "knowledge">("cockpit");
+  const [tab, setTab] = useState<"cockpit" | "evolve" | "xradar" | "absorber" | "ingest" | "review" | "knowledge">("cockpit");
   const [cockpitTheme, setCockpitTheme] = useState<CockpitTheme>("light");
   const [inspectedNode, setInspectedNode] = useState<FullNode | null>(null);
 
@@ -132,6 +133,7 @@ function App() {
   const [inspirations, setInspirations] = useState<ClientInspiration[]>([]);
   const [extraXPosts, setExtraXPosts] = useState<BrowserXPost[]>([]);
   const [absorbedKbs, setAbsorbedKbs] = useState<BrowserAbsorbedKb[]>([]);
+  const [publishedAssets, setPublishedAssets] = useState<PublishedContentAsset[]>([]);
 
   const [selectedRunId, setSelectedRunId] = useState<number>(1);
   const [frame, setFrame] = useState<number>(0);
@@ -172,18 +174,19 @@ function App() {
     if (Array.isArray(saved.inspirations)) setInspirations(saved.inspirations as ClientInspiration[]);
     if (Array.isArray(saved.extraXPosts)) setExtraXPosts(saved.extraXPosts as BrowserXPost[]);
     if (Array.isArray(saved.absorbedKbs)) setAbsorbedKbs(saved.absorbedKbs as BrowserAbsorbedKb[]);
+    if (Array.isArray(saved.publishedAssets)) setPublishedAssets(saved.publishedAssets as PublishedContentAsset[]);
   }, []);
 
   useEffect(() => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ extraNodes, extraEdges, extraRuns, stagedItems, inspirations, extraXPosts, absorbedKbs })
+        JSON.stringify({ extraNodes, extraEdges, extraRuns, stagedItems, inspirations, extraXPosts, absorbedKbs, publishedAssets })
       );
     } catch {
       /* ignore quota errors */
     }
-  }, [extraNodes, extraEdges, extraRuns, stagedItems, inspirations, extraXPosts, absorbedKbs]);
+  }, [extraNodes, extraEdges, extraRuns, stagedItems, inspirations, extraXPosts, absorbedKbs, publishedAssets]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -558,6 +561,28 @@ function App() {
     setTab("cockpit");
   };
 
+  const handlePublishAsset = (asset: Omit<PublishedContentAsset, "id" | "publishedAt" | "locked">) => {
+    const id = Math.max(0, ...publishedAssets.map((x) => x.id)) + 1;
+    const now = new Date().toISOString();
+    const full: PublishedContentAsset = { ...asset, id, publishedAt: now, locked: true };
+    setPublishedAssets((prev) => [full, ...prev]);
+
+    const runId = Math.max(100, ...allRuns.map((r) => r.run.id)) + 1;
+    setExtraRuns((prev) => [
+      {
+        run: { id: runId, kind: "publish", trigger: "manual", status: "succeeded", started_at: now, finished_at: now, summary_json: "{}" },
+        events: [
+          { id: runId * 1000 + 1, run_id: runId, seq: 1, ts: now, stage: "PII_GATE", status: "ok", item_ref: `publish:${id}`, source: "evolution_studio", bytes_in: asset.body.length, bytes_out: asset.body.length, duration_ms: 1, message: `5-Gate verified (${asset.gateScore}/100) for "${asset.title.slice(0, 32)}"`, data_json: "{}" },
+          { id: runId * 1000 + 2, run_id: runId, seq: 2, ts: now, stage: "COMMIT", status: "ok", item_ref: `publish:${id}`, source: "evolution_studio", bytes_in: null, bytes_out: null, duration_ms: 1, message: `PUBLISH LOCKED asset:#${id} (${asset.platform}, ${asset.linkedNodeIds.length} nodes)`, data_json: "{}" },
+        ],
+      },
+      ...prev,
+    ]);
+    setSelectedRunId(runId);
+    setFrame(0);
+    setToast(`已通过五维验证并锁定发布：「${asset.title}」（已同步写入 3D 驾驶舱遥测流）`);
+  };
+
   const resetLocalOverlay = () => {
     setExtraNodes([]);
     setExtraEdges([]);
@@ -566,6 +591,7 @@ function App() {
     setInspirations([]);
     setExtraXPosts([]);
     setAbsorbedKbs([]);
+    setPublishedAssets([]);
     localStorage.removeItem(STORAGE_KEY);
     if (snap?.runs[0]) setSelectedRunId(snap.runs[0].run.id);
     setToast("已重置浏览器端临时体验记录，恢复至真实数据库基线快照");
@@ -603,19 +629,37 @@ function App() {
       )
     : allNodes;
 
+  const isDarkPage = cockpitTheme === "dark";
+
   return (
-    <div className="min-h-screen bg-[#F3F2EE] text-[#16161D]">
-      <header className="sticky top-0 z-30 border-b border-[#E4E2DC] bg-white/90 backdrop-blur">
+    <div
+      className={`min-h-screen transition-colors duration-300 ${
+        isDarkPage ? "bg-[#050814] text-[#F8FAFC]" : "bg-[#F3F2EE] text-[#16161D]"
+      }`}
+    >
+      <header
+        className={`sticky top-0 z-30 border-b backdrop-blur-md transition-colors ${
+          isDarkPage
+            ? "border-[#1E293B] bg-[#090F20]/90 shadow-[0_1px_24px_rgba(56,189,248,0.08)]"
+            : "border-[#E4E2DC] bg-white/90"
+        }`}
+      >
         <div className="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-2 px-4 py-2.5">
           <div className="flex items-center gap-2.5">
-            <span className="grid h-7 w-7 place-items-center rounded-lg bg-[#16161D] text-xs font-bold text-white">
+            <span
+              className={`grid h-7 w-7 place-items-center rounded-lg text-xs font-bold ${
+                isDarkPage
+                  ? "bg-gradient-to-br from-[#38BDF8] to-[#818CF8] text-[#050814] shadow-[0_0_12px_rgba(56,189,248,0.45)]"
+                  : "bg-[#16161D] text-white"
+              }`}
+            >
               ✦
             </span>
             <div>
               <div className="text-xs font-bold tracking-tight" style={mono}>
                 AI KNOWLEDGE COCKPIT
               </div>
-              <div className="text-[10px] text-[#6B6B76]">
+              <div className={`text-[10px] ${isDarkPage ? "text-[#94A3B8]" : "text-[#6B6B76]"}`}>
                 真实数据知识驾驶舱 · {allNodes.length} 节点 · {allEdges.length} 关系 · 零假数据
               </div>
             </div>
@@ -624,6 +668,7 @@ function App() {
           <nav className="flex flex-wrap items-center gap-1 text-xs">
             {[
               { id: "cockpit", label: "科幻驾驶舱", icon: Activity },
+              { id: "evolve", label: `进化创作台${publishedAssets.length ? ` (${publishedAssets.length})` : ""}`, icon: Sparkles },
               { id: "xradar", label: `X 风格雷达 (${allXPosts.length})`, icon: Radio },
               { id: "absorber", label: "知识库吸收", icon: GitBranch },
               { id: "ingest", label: "文件清洗台", icon: Upload },
@@ -640,8 +685,14 @@ function App() {
                 <button
                   key={item.id}
                   onClick={() => setTab(item.id as typeof tab)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors ${
-                    active ? "bg-[#16161D] text-white" : "text-[#6B6B76] hover:bg-[#F3F2EE] hover:text-[#16161D]"
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition-all ${
+                    active
+                      ? isDarkPage
+                        ? "bg-[#38BDF8] text-[#050814] shadow-[0_0_12px_rgba(56,189,248,0.35)]"
+                        : "bg-[#16161D] text-white"
+                      : isDarkPage
+                      ? "text-[#94A3B8] hover:bg-[#1E293B] hover:text-white"
+                      : "text-[#6B6B76] hover:bg-[#F3F2EE] hover:text-[#16161D]"
                   }`}
                 >
                   <Icon size={13} />
@@ -654,7 +705,11 @@ function App() {
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setSparkOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#E4E2DC] bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-[#F3F2EE]"
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                isDarkPage
+                  ? "border-[#334155] bg-[#0F172A] text-[#F8FAFC] hover:bg-[#1E293B]"
+                  : "border-[#E4E2DC] bg-white hover:bg-[#F3F2EE]"
+              }`}
             >
               <Lightbulb size={13} className="text-[#E0605A]" />
               速记灵感
@@ -674,9 +729,13 @@ function App() {
 
       <main className="mx-auto max-w-[1140px] px-4 py-4">
         {toast && (
-          <div className="mb-3 flex items-center justify-between rounded-xl border border-[#1F9D6B]/30 bg-[#1F9D6B]/10 px-3.5 py-2 text-xs text-[#16161D]">
+          <div
+            className={`mb-3 flex items-center justify-between rounded-xl border border-[#1F9D6B]/30 bg-[#1F9D6B]/10 px-3.5 py-2 text-xs ${
+              isDarkPage ? "text-[#E2E8F0]" : "text-[#16161D]"
+            }`}
+          >
             <span>{toast}</span>
-            <button onClick={() => setToast(null)} className="text-[#6B6B76] hover:text-[#16161D]">
+            <button onClick={() => setToast(null)} className="opacity-70 hover:opacity-100">
               <X size={14} />
             </button>
           </div>
@@ -684,7 +743,13 @@ function App() {
 
         {tab === "cockpit" && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E4E2DC] bg-white px-3.5 py-2 text-xs">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs transition-colors ${
+                isDarkPage
+                  ? "border-[#1E293B] bg-[#0F172A]/90 text-[#F8FAFC]"
+                  : "border-[#E4E2DC] bg-white text-[#16161D]"
+              }`}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={selectedRunId}
@@ -693,7 +758,11 @@ function App() {
                     setFrame(0);
                     setPlaying(true);
                   }}
-                  className="rounded-lg border border-[#E4E2DC] bg-[#F3F2EE] px-2.5 py-1 text-xs font-medium"
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                    isDarkPage
+                      ? "border-[#334155] bg-[#0B1120] text-[#F8FAFC]"
+                      : "border-[#E4E2DC] bg-[#F3F2EE] text-[#16161D]"
+                  }`}
                   style={mono}
                 >
                   {allRuns.map((r) => (
@@ -704,7 +773,11 @@ function App() {
                 </select>
                 <button
                   onClick={() => setPlaying((p) => !p)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#E4E2DC] px-2.5 py-1 hover:bg-[#F3F2EE]"
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 ${
+                    isDarkPage
+                      ? "border-[#334155] hover:bg-[#1E293B]"
+                      : "border-[#E4E2DC] hover:bg-[#F3F2EE]"
+                  }`}
                 >
                   {playing ? <Pause size={12} /> : <Play size={12} />}
                   {playing ? "暂停" : "播放"}
@@ -879,6 +952,16 @@ function App() {
               </div>
             </ResponsiveCockpitFrame>
           </div>
+        )}
+
+        {tab === "evolve" && (
+          <EvolutionStudioTab
+            nodes={allNodes}
+            xPosts={allXPosts}
+            publishedAssets={publishedAssets}
+            onPublishAsset={handlePublishAsset}
+            isDark={isDarkPage}
+          />
         )}
 
         {tab === "xradar" && (

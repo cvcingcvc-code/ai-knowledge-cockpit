@@ -7,7 +7,8 @@ export type PipelineRunKind =
   | "x_collect"
   | "kb_absorb"
   | "topic"
-  | "content";
+  | "content"
+  | "publish";
 
 export type PipelineRunTrigger = "manual" | "schedule" | "api";
 

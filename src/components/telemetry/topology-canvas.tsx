@@ -352,6 +352,78 @@ export function TopologyCanvas({
       ctx.fill();
     }
 
+    // 3b. Sci-Fi Dual-Axis 3D Orbital Gyroscope Rings + Event-Driven Energy Shockwaves
+    ctx.save();
+    const orbitPhase = (frameState.progress * Math.PI * 2) % (Math.PI * 2);
+    const drawOrbitalRing = (tiltX: number, tiltZ: number, radius: number, color: string, satSpeed: number) => {
+      ctx.beginPath();
+      const segs = 72;
+      let started = false;
+      for (let s = 0; s <= segs; s++) {
+        const th = (s / segs) * Math.PI * 2;
+        const rx = Math.cos(th) * radius;
+        const ry = Math.sin(th) * radius * Math.sin(tiltX);
+        const rz = Math.sin(th) * radius * Math.cos(tiltX);
+        const x2 = rx * Math.cos(tiltZ) - ry * Math.sin(tiltZ);
+        const y2 = rx * Math.sin(tiltZ) + ry * Math.cos(tiltZ);
+        const p = project3D({ x: x2, y: y2, z: rz }, azRad, elRad, cx, cy, baseScale);
+        if (!started) {
+          ctx.moveTo(p.sx, p.sy);
+          started = true;
+        } else {
+          ctx.lineTo(p.sx, p.sy);
+        }
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = isDark ? 1.1 : 0.85;
+      ctx.setLineDash([4, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Orbiting telemetry beacon along the gyroscope ring
+      if (!isEmpty) {
+        const satTh = orbitPhase * satSpeed;
+        const rx = Math.cos(satTh) * radius;
+        const ry = Math.sin(satTh) * radius * Math.sin(tiltX);
+        const rz = Math.sin(satTh) * radius * Math.cos(tiltX);
+        const x2 = rx * Math.cos(tiltZ) - ry * Math.sin(tiltZ);
+        const y2 = rx * Math.sin(tiltZ) + ry * Math.cos(tiltZ);
+        const sp = project3D({ x: x2, y: y2, z: rz }, azRad, elRad, cx, cy, baseScale);
+        const glow = ctx.createRadialGradient(sp.sx, sp.sy, 0.5, sp.sx, sp.sy, isDark ? 10 : 7);
+        glow.addColorStop(0, isDark ? "rgba(56,189,248,0.95)" : "rgba(110,111,224,0.85)");
+        glow.addColorStop(1, "rgba(56,189,248,0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(sp.sx, sp.sy, isDark ? 10 : 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isDark ? "#E0F2FE" : "#656BE0";
+        ctx.beginPath();
+        ctx.arc(sp.sx, sp.sy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    drawOrbitalRing(0.42, 0.24, 1.72, isDark ? "rgba(56, 189, 248, 0.26)" : "rgba(101, 107, 224, 0.16)", 2);
+    drawOrbitalRing(-0.34, -0.32, 1.54, isDark ? "rgba(192, 132, 252, 0.22)" : "rgba(31, 157, 107, 0.14)", -3);
+
+    // Event-driven shockwave ring radiating from KNOWLEDGE CORE
+    if (!isEmpty && frameState.activePackets.length > 0) {
+      const waveT = (frameState.progress * 7.5) % 1;
+      const waveR = 32 + waveT * (maxR * 0.92);
+      const waveAlpha = (1 - waveT) * (isDark ? 0.36 : 0.22);
+      ctx.beginPath();
+      ctx.arc(cx, cy, waveR, 0, Math.PI * 2);
+      ctx.strokeStyle =
+        frameState.piiFlash > 0.1
+          ? `rgba(224, 90, 90, ${waveAlpha * 1.4})`
+          : isDark
+          ? `rgba(56, 189, 248, ${waveAlpha})`
+          : `rgba(101, 107, 224, ${waveAlpha})`;
+      ctx.lineWidth = 1.6 * (1 - waveT * 0.6);
+      ctx.stroke();
+    }
+    ctx.restore();
+
     // Center core iridescent violet-indigo watercolor bloom
     const coreBloom = ctx.createRadialGradient(cx, cy, 6, cx, cy, 128);
     coreBloom.addColorStop(0, isDark ? "rgba(129,140,248,0.54)" : "rgba(130,104,228,0.44)");
@@ -492,6 +564,47 @@ export function TopologyCanvas({
       }
     }
     screenHitsRef.current = hits;
+
+    // 6b. Sci-Fi HUD Target Reticle Lock-on for hovered node
+    if (hovered) {
+      const targetProj = projected[hovered.node.idx];
+      if (targetProj) {
+        const { sx, sy } = targetProj.p;
+        ctx.save();
+        // Energy beam from core to locked node
+        const beam = ctx.createLinearGradient(cx, cy, sx, sy);
+        beam.addColorStop(0, isDark ? "rgba(56,189,248,0.12)" : "rgba(101,107,224,0.12)");
+        beam.addColorStop(1, isDark ? "rgba(56,189,248,0.85)" : "rgba(101,107,224,0.75)");
+        ctx.strokeStyle = beam;
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(sx, sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Corner brackets reticle
+        const br = 13;
+        const arm = 4.5;
+        ctx.strokeStyle = isDark ? "#38BDF8" : "#16161D";
+        ctx.lineWidth = 1.5;
+        const corners = [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ];
+        for (const [dx, dy] of corners) {
+          ctx.beginPath();
+          ctx.moveTo(sx + dx * br, sy + dy * (br - arm));
+          ctx.lineTo(sx + dx * br, sy + dy * br);
+          ctx.lineTo(sx + dx * (br - arm), sy + dy * br);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
 
     // 7. Active event-driven telemetry packets with crisp trails
     if (!isEmpty) {

@@ -714,6 +714,58 @@ async function main() {
   ok("buildRichTopologyGraph expands real experiments & events into rich graph", g1.nodes.length > sampleNodes.length && g1.edges.length > sampleEdges.length);
   ok("buildRichTopologyGraph edges have valid node indices", g1.edges.every((e) => e.fromIdx >= 0 && e.fromIdx < g1.nodes.length && e.toIdx >= 0 && e.toIdx < g1.nodes.length));
 
+  // ---------- evolution composer & pre-publish 5-gate verification ----------
+  console.log("\n[evolution studio & publish gate]");
+  const { composeEvolvedDraft } = await import("../src/lib/content/evolution-composer");
+  const { evaluatePublishGate } = await import("../src/lib/content/publish-gate");
+
+  const draft = composeEvolvedDraft({
+    topic: "AI 知识驾驶舱进化实战",
+    platform: "x_thread",
+    nodes: sampleNodes,
+  });
+  ok("composeEvolvedDraft produces grounded multi-line draft", draft.linkedNodeIds.length === 3 && draft.body.length > 180);
+
+  const gateUnsigned = evaluatePublishGate({
+    title: draft.title,
+    body: draft.body,
+    platform: "x_thread",
+    linkedNodeIds: draft.linkedNodeIds,
+    referenceTexts: [sampleXText],
+    humanVerified: false,
+  });
+  eq("publish gate blocks publish without human sign-off", gateUnsigned.canPublish, false);
+
+  const gateSigned = evaluatePublishGate({
+    title: draft.title,
+    body: draft.body,
+    platform: "x_thread",
+    linkedNodeIds: draft.linkedNodeIds,
+    referenceTexts: [sampleXText],
+    humanVerified: true,
+  });
+  eq("publish gate unlocks when all 5 gates pass", gateSigned.canPublish, true);
+  eq("publish gate score reaches 100 when all pass", gateSigned.score, 100);
+
+  const gatePii = evaluatePublishGate({
+    title: draft.title,
+    body: `${draft.body}\nAPI_KEY=${secretKey}`,
+    platform: "x_thread",
+    linkedNodeIds: draft.linkedNodeIds,
+    humanVerified: true,
+  });
+  eq("publish gate blocks high-risk PII even when signed", gatePii.canPublish, false);
+
+  const gateCopy = evaluatePublishGate({
+    title: "直接复制的帖子标题测试",
+    body: sampleXText,
+    platform: "x_thread",
+    linkedNodeIds: [1],
+    referenceTexts: [sampleXText],
+    humanVerified: true,
+  });
+  eq("publish gate blocks high-overlap copycat content", gateCopy.canPublish, false);
+
   console.log("\n=== summary ===");
   console.log(`  passed: ${passed}`);
   console.log(`  failed: ${failed}`);
